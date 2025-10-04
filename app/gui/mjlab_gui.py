@@ -245,8 +245,9 @@ def get_checkpoint_path(display_name) -> str:
     return str(Path("logs/rsl_rl") / path_part)
   return display_name
 
-def start_velocity_training(task, num_envs, max_iterations, save_interval, learning_rate, device):
-  """Start velocity tracking training."""
+def start_velocity_training(task, num_envs, max_iterations, save_interval, learning_rate, device, 
+                           resume, resume_checkpoint, record_video, video_interval):
+  """Start velocity tracking training with optional resume and video recording."""
   try:
     cmd = [
       "uv", "run", "train",
@@ -259,8 +260,35 @@ def start_velocity_training(task, num_envs, max_iterations, save_interval, learn
       "--device", device,
     ]
     
+    # Add resume arguments if enabled
+    if resume and resume_checkpoint:
+      checkpoint_path = get_checkpoint_path(resume_checkpoint)
+      if checkpoint_path and Path(checkpoint_path).exists():
+        # Extract run folder from checkpoint path
+        run_folder = Path(checkpoint_path).parent.name
+        cmd.extend([
+          "--agent.resume",
+          "--agent.load-run", run_folder,
+          "--agent.load-checkpoint", Path(checkpoint_path).name
+        ])
+    
+    # Add video recording if enabled
+    if record_video:
+      cmd.extend([
+        "--video",
+        "--video-interval", str(int(video_interval))
+      ])
+    
     env = {"MUJOCO_GL": "egl"}
     trainer.run_command(cmd, env)
+    
+    resume_info = ""
+    if resume and resume_checkpoint:
+      resume_info = f"\n🔄 RESUMING from: {resume_checkpoint}"
+    
+    video_info = ""
+    if record_video:
+      video_info = f"\n🎬 Recording videos every {int(video_interval)} iterations to videos/train/"
     
     output = f"""🚀 Velocity Tracking Training Started!
 
@@ -270,7 +298,7 @@ Num Envs: {int(num_envs)} (parallel robots)
 Max Iterations: {int(max_iterations)} (~{int(max_iterations)*0.006:.1f} minutes)
 Save Interval: {int(save_interval)} (checkpoints every {int(save_interval)} iterations)
 Learning Rate: {learning_rate}
-Device: {device}
+Device: {device}{resume_info}{video_info}
 
 Command: {' '.join(cmd)}
 
@@ -1442,6 +1470,61 @@ def stop_tensorboard():
   stopped_html = '<div style="width: 100%; height: 800px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 TensorBoard stopped<br/><br/>Click "Launch" to restart</div>'
   return stopped_html, "🛑 TensorBoard stopped"
 
+def export_checkpoint_to_onnx(checkpoint_path, task):
+  """Export checkpoint to ONNX format."""
+  if checkpoint_path == "No checkpoints found" or not checkpoint_path:
+    return "❌ No checkpoints available."
+  
+  # Handle list/tuple
+  if isinstance(checkpoint_path, (list, tuple)):
+    checkpoint_path = checkpoint_path[0] if checkpoint_path else None
+  
+  actual_path = get_checkpoint_path(checkpoint_path)
+  if not actual_path or not Path(actual_path).exists():
+    return f"❌ Checkpoint not found: {actual_path}"
+  
+  # Server-side task validation
+  checkpoint_str = str(checkpoint_path).lower() if checkpoint_path else ""
+  if "motion imitation" in checkpoint_str or "g1_tracking" in actual_path.lower():
+    task = "Mjlab-Tracking-Flat-Unitree-G1-Play"
+  elif "velocity" in checkpoint_str or "g1_velocity" in actual_path.lower():
+    task = "Mjlab-Velocity-Flat-Unitree-G1-Play"
+  
+  try:
+    script_path = Path(__file__).parent.parent / "scripts" / "export_onnx.py"
+    output_dir = Path(actual_path).parent / "onnx_export"
+    
+    cmd = [
+      "uv", "run", "python",
+      str(script_path),
+      actual_path,
+      task,
+      str(output_dir)
+    ]
+    
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    
+    if result.returncode == 0:
+      return f"""✅ ONNX Export Successful!
+
+Checkpoint: {Path(actual_path).name}
+Task: {task}
+Output: {output_dir}/policy.onnx
+
+{result.stdout}
+
+🚀 Policy is ready for deployment!
+"""
+    else:
+      return f"""❌ Export failed:
+
+{result.stderr}
+
+Check the checkpoint and task match correctly."""
+      
+  except Exception as e:
+    return f"❌ Error: {str(e)}"
+
 def get_tensorboard_status():
   """Check if TensorBoard is running and auto-load iframe when ready."""
   iframe_loading = '''<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
@@ -1593,6 +1676,51 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
             precision=6
           )
           
+          gr.Markdown("**Advanced Options**")
+          
+          # Resume training
+          resume_training = gr.Checkbox(
+            label="Resume from Checkpoint",
+            value=False,
+            info="Continue training from a saved checkpoint"
+          )
+          
+          resume_checkpoint = gr.Dropdown(
+            choices=format_checkpoint_list(),
+            label="Checkpoint to Resume",
+            visible=False,
+            info="Select checkpoint to continue from"
+          )
+          
+          # Show/hide checkpoint selector based on resume checkbox
+          resume_training.change(
+            fn=lambda x: gr.Dropdown(visible=x),
+            inputs=resume_training,
+            outputs=resume_checkpoint
+          )
+          
+          # Video recording
+          record_video = gr.Checkbox(
+            label="Record Training Videos",
+            value=False,
+            info="Save videos periodically during training"
+          )
+          
+          video_interval = gr.Number(
+            label="Video Interval",
+            value=2000,
+            visible=False,
+            precision=0,
+            info="Record every N iterations"
+          )
+          
+          # Show/hide video interval based on checkbox
+          record_video.change(
+            fn=lambda x: gr.Number(visible=x),
+            inputs=record_video,
+            outputs=video_interval
+          )
+          
           with gr.Row():
             start_train_btn = gr.Button("▶️ Start Training", variant="primary", size="lg")
             stop_train_btn = gr.Button("⏹️ Stop", variant="stop")
@@ -1688,7 +1816,8 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       # Training event handlers
       start_train_btn.click(
         fn=start_velocity_training,
-        inputs=[train_task, train_num_envs, train_max_iter, train_save_interval, train_lr, global_device],
+        inputs=[train_task, train_num_envs, train_max_iter, train_save_interval, train_lr, global_device,
+                resume_training, resume_checkpoint, record_video, video_interval],
         outputs=training_output
       )
       
@@ -2166,8 +2295,11 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
           with gr.Row():
             start_viz_btn = gr.Button("▶️ Start Visualization", variant="primary", size="lg")
             stop_viz_btn = gr.Button("⏹️ Stop", variant="stop")
+          
+          with gr.Row():
             load_iframe_btn = gr.Button("🔄 Load Viewer", variant="secondary")
             refresh_log_btn = gr.Button("📋 Refresh Log", variant="secondary", size="sm")
+            export_onnx_btn = gr.Button("📦 Export to ONNX", variant="secondary")
         
         with gr.Column(scale=1):
           gr.Markdown("#### 3D Viewer")
@@ -2184,6 +2316,14 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
               label="Console Output",
               lines=20,
               max_lines=40,
+              interactive=False
+            )
+          
+          # ONNX export output
+          with gr.Accordion("📦 ONNX Export", open=False):
+            onnx_output = gr.Textbox(
+              label="Export Status",
+              lines=15,
               interactive=False
             )
       
@@ -2226,6 +2366,11 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       
       load_iframe_btn.click(fn=load_viser_iframe, outputs=viz_iframe)
       refresh_log_btn.click(fn=get_viewer_output, outputs=[viz_iframe, viz_output, viz_timer])
+      export_onnx_btn.click(
+        fn=export_checkpoint_to_onnx,
+        inputs=[checkpoint_dropdown, viz_task],
+        outputs=onnx_output
+      )
       
       # Auto-refresh visualization output (updates iframe, log, AND stops itself when ready)
       viz_timer.tick(fn=get_viewer_output, outputs=[viz_iframe, viz_output, viz_timer])
