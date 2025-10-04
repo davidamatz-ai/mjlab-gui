@@ -1413,22 +1413,25 @@ def launch_tensorboard():
     cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
     tensorboard_manager.run_command(cmd)
     
-    # Return iframe HTML
-    iframe_html = '<iframe src="http://localhost:6006" style="width: 100%; height: 800px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
-    status = """✅ TensorBoard launched!
+    # Show loading state (iframe will load when ready)
+    loading_html = '''<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
+      <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
+      <div style="font-size: 20px; margin-bottom: 10px;">TensorBoard Starting...</div>
+      <div style="font-size: 14px; color: #999;">Server will auto-load when ready (~10 seconds)</div>
+      <div style="font-size: 14px; color: #999; margin-top: 10px;">Or open <a href="http://localhost:6006" target="_blank" style="color: #4CAF50;">http://localhost:6006</a> in a new tab</div>
+    </div>'''
+    
+    status = """⏳ TensorBoard starting...
 
-Server starting at http://localhost:6006
-Wait 5-10 seconds for full initialization.
+Server: http://localhost:6006
+Wait 10 seconds for auto-load, or click 'Load Metrics' button below.
 
-Viewing metrics for: logs/rsl_rl/
-- All velocity tracking runs
-- All motion imitation runs
-- Scalars, histograms, graphs available
+Viewing: logs/rsl_rl/ (all training runs)
 """
-    return iframe_html, status
+    return loading_html, status
     
   except Exception as e:
-    error_html = '<div style="width: 100%; height: 800px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;">❌ Error starting TensorBoard</div>'
+    error_html = '<div style="width: 100%; height: 900px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;">❌ Error starting TensorBoard</div>'
     return error_html, f"❌ Error launching TensorBoard: {str(e)}"
 
 def stop_tensorboard():
@@ -1440,10 +1443,33 @@ def stop_tensorboard():
   return stopped_html, "🛑 TensorBoard stopped"
 
 def get_tensorboard_status():
-  """Check if TensorBoard is running."""
+  """Check if TensorBoard is running and auto-load iframe when ready."""
+  iframe_loading = '''<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
+    <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
+    <div style="font-size: 20px; margin-bottom: 10px;">TensorBoard Starting...</div>
+    <div style="font-size: 14px; color: #999;">Waiting for server...</div>
+  </div>'''
+  
+  iframe_ready = '<iframe src="http://localhost:6006" style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
+  
+  iframe_default = '<div style="width: 100%; height: 900px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Integration</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Click "Launch" to view training metrics</div></div>'
+  
   if tensorboard_manager.is_running():
-    return "✅ TensorBoard is running at http://localhost:6006"
-  return "Click 'Launch TensorBoard' to start"
+    output = tensorboard_manager.get_all_output()
+    
+    # Check if TensorBoard server has started
+    if "TensorBoard" in output and ("http://0.0.0.0:6006" in output or "Serving TensorBoard" in output):
+      # Server is ready - load iframe and stop timer
+      return iframe_ready, "✅ TensorBoard running at http://localhost:6006", gr.Timer(active=False)
+    else:
+      # Still starting
+      return iframe_loading, "⏳ Starting TensorBoard server...", gr.Timer(active=True)
+  
+  elif tensorboard_manager.process:
+    # Process ended
+    return iframe_default, "Click 'Launch TensorBoard' to start", gr.Timer(active=False)
+  
+  return iframe_default, "Click 'Launch TensorBoard' to start", gr.Timer(active=False)
 
 # Build the GUI with world-class UX
 with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
@@ -2245,7 +2271,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
           
           tb_status = gr.Textbox(
             label="Server Status",
-            value="Not running - Click 'Launch' to start",
+            value="⏳ Server auto-started at launch - Loading in background...",
             lines=2,
             interactive=False
           )
@@ -2269,7 +2295,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
           gr.Markdown("#### Live Metrics Viewer")
           
           tb_iframe = gr.HTML(
-            value='<div style="width: 100%; height: 900px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Integration</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Click "Launch" to view training metrics</div><div style="font-size: 12px; color: #666; margin-top: 20px;">Server will start at http://localhost:6006</div></div>',
+            value='<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">⏳</div><div style="font-size: 24px;">TensorBoard Auto-Starting...</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Server will auto-load in ~10 seconds</div><div style="font-size: 12px; color: #666; margin-top: 20px;">Or click "Load Metrics Now" below to load manually</div></div>',
             label="TensorBoard Viewer"
           )
       
@@ -2291,8 +2317,26 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       **Access directly:** http://localhost:6006
       """)
       
+      # Define timer for auto-loading (starts active since server auto-starts)
+      tb_timer = gr.Timer(value=2, active=True)
+      
+      # Button to manually load iframe
+      tb_load_btn = gr.Button("🔄 Load Metrics Now", variant="secondary")
+      
+      def load_tensorboard_iframe():
+        iframe_html = '<iframe src="http://localhost:6006" style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
+        return iframe_html
+      
       tb_launch_btn.click(fn=launch_tensorboard, outputs=[tb_iframe, tb_status])
       tb_stop_btn.click(fn=stop_tensorboard, outputs=[tb_iframe, tb_status])
+      tb_load_btn.click(fn=load_tensorboard_iframe, outputs=tb_iframe)
+      
+      # Auto-refresh to detect when server is ready
+      tb_timer.tick(fn=get_tensorboard_status, outputs=[tb_iframe, tb_status, tb_timer])
+      
+      # Start timer when launching
+      tb_launch_btn.click(fn=lambda: gr.Timer(active=True), outputs=tb_timer)
+      tb_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=tb_timer)
     
     # Tab 6: Help & Documentation
     with gr.Tab("📖 Help & Examples"):
@@ -2499,10 +2543,27 @@ if __name__ == "__main__":
   print("=" * 80)
   print("\n📁 Working directory:", Path.cwd())
   print("💾 Checkpoints will save to:", Path("logs/rsl_rl").absolute())
-  print("📊 TensorBoard logs: Local only (no cloud)")
+  print("📊 TensorBoard: Auto-starting on port 6006...")
   print("🎯 Guided workflows: Beginner → Expert")
   print("🎭 Motion imitation: Complete workflow")
   print("🌐 Web interface starting...")
+  print("\n" + "=" * 80 + "\n")
+  
+  # Auto-start TensorBoard server
+  try:
+    subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
+                   stdout=subprocess.DEVNULL, 
+                   stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    
+    tb_cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
+    tensorboard_manager.run_command(tb_cmd)
+    print("✅ TensorBoard server starting at http://localhost:6006")
+    print("   (Will be ready in ~10 seconds)")
+  except Exception as e:
+    print(f"⚠️  TensorBoard auto-start failed: {e}")
+    print("   You can still launch it manually from the GUI")
+  
   print("\n" + "=" * 80 + "\n")
   
   app.launch(
