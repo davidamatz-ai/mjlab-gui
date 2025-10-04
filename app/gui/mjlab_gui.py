@@ -1476,42 +1476,95 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
   gr.Markdown("# 🤖 mjlab Training Studio")
   gr.Markdown("*Professional robotics training with guided workflows*")
   
-  # Global settings
-  with gr.Accordion("⚙️ Global Settings", open=False):
-    with gr.Row():
-      with gr.Column(scale=1):
-        global_device = gr.Dropdown(
-          choices=["cuda:0", "cuda:1", "cpu"],
-          label="Device",
-          value="cuda:0",
-          info="GPU for faster training"
-        )
-      
-      with gr.Column(scale=3):
-        gr.Markdown("### 📊 TensorBoard - Training Metrics Viewer")
-        with gr.Row():
-          tensorboard_launch_btn = gr.Button("▶️ Launch TensorBoard", variant="primary", size="sm")
-          tensorboard_stop_btn = gr.Button("⏹️ Stop", variant="stop", size="sm")
-          tensorboard_status_text = gr.Textbox(
-            label="Status",
-            value="Click 'Launch' to start",
-            lines=1,
-            interactive=False,
-            scale=2
-          )
-    
-    # TensorBoard viewer iframe
-    with gr.Accordion("📊 TensorBoard Viewer", open=False):
-      tensorboard_iframe = gr.HTML(
-        value='<div style="width: 100%; height: 800px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">📊 Click "Launch TensorBoard" above to view training metrics here</div>',
-        label="TensorBoard"
-      )
-    
-    tensorboard_launch_btn.click(fn=launch_tensorboard, outputs=[tensorboard_iframe, tensorboard_status_text])
-    tensorboard_stop_btn.click(fn=stop_tensorboard, outputs=[tensorboard_iframe, tensorboard_status_text])
-  
   # Main workflow tabs with clear progression
   with gr.Tabs():
+    
+    # Tab 0: Global Settings
+    with gr.Tab("⚙️ Settings"):
+      gr.Markdown("### Global Configuration")
+      gr.Markdown("*Settings and system information*")
+      
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Compute Device")
+          global_device = gr.Dropdown(
+            choices=["cuda:0", "cuda:1", "cpu"],
+            label="Training Device",
+            value="cuda:0",
+            info="GPU device for all training and processing"
+          )
+          
+          gr.Markdown("""
+          **Device Selection Guide:**
+          - **cuda:0** - Primary GPU (default, recommended)
+          - **cuda:1** - Secondary GPU (if available)
+          - **cpu** - CPU only (very slow, not recommended)
+          
+          **Current Hardware:**
+          - 2x NVIDIA RTX 6000 Ada Generation (48GB each)
+          - GPU acceleration via MuJoCo Warp
+          
+          **Note:** Only one GPU used per training job currently.
+          To use both GPUs, run two separate training jobs.
+          """)
+        
+        with gr.Column(scale=1):
+          gr.Markdown("#### System Status")
+          
+          # Check GPU availability
+          gpu_status = gr.Textbox(
+            label="GPU Status",
+            value="Checking...",
+            lines=3,
+            interactive=False
+          )
+          
+          def check_gpu_status():
+            try:
+              import torch
+              if torch.cuda.is_available():
+                count = torch.cuda.device_count()
+                devices = []
+                for i in range(count):
+                  name = torch.cuda.get_device_name(i)
+                  mem = torch.cuda.get_device_properties(i).total_memory / 1024**3
+                  devices.append(f"  cuda:{i} - {name} ({mem:.1f} GB)")
+                return f"✅ {count} GPU(s) available:\n" + "\n".join(devices)
+              else:
+                return "⚠️  No CUDA GPUs detected\nCPU-only mode available"
+            except Exception as e:
+              return f"❌ Error checking GPUs: {e}"
+          
+          gr.Button("🔄 Refresh GPU Status").click(fn=check_gpu_status, outputs=gpu_status)
+          
+          # Auto-check on load
+          gpu_status.value = check_gpu_status()
+      
+      gr.Markdown("---")
+      gr.Markdown("### 📂 Data Directories")
+      
+      with gr.Row():
+        with gr.Column():
+          gr.Markdown("""
+          **Processed Motions:**
+          - Location: `app/datasets/processed/`
+          - Format: `<motion>_<timestamp>/`
+          - Contents: NPZ, MP4, logs
+          """)
+          gr.Button("📁 Open Processed Folder").click(
+            fn=lambda: subprocess.run(["xdg-open", "app/datasets/processed"], check=False)
+          )
+        
+        with gr.Column():
+          gr.Markdown("""
+          **Training Checkpoints:**
+          - Location: `logs/rsl_rl/`
+          - Format: `<experiment>/<timestamp>/`
+          - Contents: model_*.pt, params/, summaries/
+          """)
+          gr.Button("📁 Open Checkpoints Folder").click(
+            fn=lambda: subprocess.run(["xdg-open", "logs/rsl_rl"], check=False)
+          )
     
     # Tab 1: Getting Started (Beginner)
     with gr.Tab("🚀 Getting Started"):
