@@ -1476,95 +1476,11 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
   gr.Markdown("# 🤖 mjlab Training Studio")
   gr.Markdown("*Professional robotics training with guided workflows*")
   
+  # Create hidden global_device for all tabs to reference
+  global_device = gr.Dropdown(choices=["cuda:0", "cuda:1", "cpu"], value="cuda:0", visible=False)
+  
   # Main workflow tabs with clear progression
   with gr.Tabs():
-    
-    # Tab 0: Global Settings
-    with gr.Tab("⚙️ Settings"):
-      gr.Markdown("### Global Configuration")
-      gr.Markdown("*Settings and system information*")
-      
-      with gr.Row():
-        with gr.Column(scale=1):
-          gr.Markdown("#### Compute Device")
-          global_device = gr.Dropdown(
-            choices=["cuda:0", "cuda:1", "cpu"],
-            label="Training Device",
-            value="cuda:0",
-            info="GPU device for all training and processing"
-          )
-          
-          gr.Markdown("""
-          **Device Selection Guide:**
-          - **cuda:0** - Primary GPU (default, recommended)
-          - **cuda:1** - Secondary GPU (if available)
-          - **cpu** - CPU only (very slow, not recommended)
-          
-          **Current Hardware:**
-          - 2x NVIDIA RTX 6000 Ada Generation (48GB each)
-          - GPU acceleration via MuJoCo Warp
-          
-          **Note:** Only one GPU used per training job currently.
-          To use both GPUs, run two separate training jobs.
-          """)
-        
-        with gr.Column(scale=1):
-          gr.Markdown("#### System Status")
-          
-          # Check GPU availability
-          gpu_status = gr.Textbox(
-            label="GPU Status",
-            value="Checking...",
-            lines=3,
-            interactive=False
-          )
-          
-          def check_gpu_status():
-            try:
-              import torch
-              if torch.cuda.is_available():
-                count = torch.cuda.device_count()
-                devices = []
-                for i in range(count):
-                  name = torch.cuda.get_device_name(i)
-                  mem = torch.cuda.get_device_properties(i).total_memory / 1024**3
-                  devices.append(f"  cuda:{i} - {name} ({mem:.1f} GB)")
-                return f"✅ {count} GPU(s) available:\n" + "\n".join(devices)
-              else:
-                return "⚠️  No CUDA GPUs detected\nCPU-only mode available"
-            except Exception as e:
-              return f"❌ Error checking GPUs: {e}"
-          
-          gr.Button("🔄 Refresh GPU Status").click(fn=check_gpu_status, outputs=gpu_status)
-          
-          # Auto-check on load
-          gpu_status.value = check_gpu_status()
-      
-      gr.Markdown("---")
-      gr.Markdown("### 📂 Data Directories")
-      
-      with gr.Row():
-        with gr.Column():
-          gr.Markdown("""
-          **Processed Motions:**
-          - Location: `app/datasets/processed/`
-          - Format: `<motion>_<timestamp>/`
-          - Contents: NPZ, MP4, logs
-          """)
-          gr.Button("📁 Open Processed Folder").click(
-            fn=lambda: subprocess.run(["xdg-open", "app/datasets/processed"], check=False)
-          )
-        
-        with gr.Column():
-          gr.Markdown("""
-          **Training Checkpoints:**
-          - Location: `logs/rsl_rl/`
-          - Format: `<experiment>/<timestamp>/`
-          - Contents: model_*.pt, params/, summaries/
-          """)
-          gr.Button("📁 Open Checkpoints Folder").click(
-            fn=lambda: subprocess.run(["xdg-open", "logs/rsl_rl"], check=False)
-          )
     
     # Tab 1: Getting Started (Beginner)
     with gr.Tab("🚀 Getting Started"):
@@ -1995,12 +1911,20 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
                     npz_files.append(str(npz_file))
                 return npz_files
               
+              npz_refresh_btn = gr.Button("🔄 Refresh Motion List", size="sm")
+              
               npz_file_dropdown = gr.Dropdown(
                 choices=list_processed_npz(),
                 label="Processed Motion Files",
                 info="Select a processed NPZ file from Step 1",
                 allow_custom_value=True
               )
+              
+              def refresh_npz_list():
+                files = list_processed_npz()
+                return gr.Dropdown(choices=files, value=files[0] if files else None)
+              
+              npz_refresh_btn.click(fn=refresh_npz_list, outputs=npz_file_dropdown)
               
               gr.Markdown("**Training Configuration**")
               
@@ -2516,6 +2440,218 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       
       **Ready to start?** Go to the **"🚀 Getting Started"** tab and choose your path!
       """)
+    
+    # Tab 7: Settings (moved to end)
+    with gr.Tab("⚙️ Settings"):
+      gr.Markdown("### Global Configuration")
+      gr.Markdown("*Settings and system information*")
+      
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Compute Device")
+          settings_device = gr.Dropdown(
+            choices=["cuda:0", "cuda:1", "cpu"],
+            label="Training Device",
+            value="cuda:0",
+            info="GPU device for all training and processing"
+          )
+          
+          # Sync with global_device
+          settings_device.change(fn=lambda x: x, inputs=settings_device, outputs=global_device)
+          
+          gr.Markdown("""
+          **Device Selection Guide:**
+          - **cuda:0** - Primary GPU (default, recommended)
+          - **cuda:1** - Secondary GPU (if available)
+          - **cpu** - CPU only (very slow, not recommended)
+          
+          **Your Hardware:**
+          - 2x NVIDIA RTX 6000 Ada Generation (48GB each)
+          - CUDA 12.8, Warp 1.10.0
+          - GPU acceleration via MuJoCo Warp
+          
+          **Multi-GPU Note:**
+          Only one GPU used per training job. To use both GPUs simultaneously,
+          launch two training jobs on different GPUs.
+          """)
+        
+        with gr.Column(scale=1):
+          gr.Markdown("#### System Status")
+          
+          # Check GPU availability
+          gpu_status = gr.Textbox(
+            label="GPU Status",
+            value="Checking...",
+            lines=6,
+            interactive=False
+          )
+          
+          def check_gpu_status():
+            try:
+              import torch
+              if torch.cuda.is_available():
+                count = torch.cuda.device_count()
+                devices = []
+                for i in range(count):
+                  name = torch.cuda.get_device_name(i)
+                  mem = torch.cuda.get_device_properties(i).total_memory / 1024**3
+                  devices.append(f"  cuda:{i}: {name} ({mem:.1f}GB)")
+                return f"✅ {count} GPU(s) detected:\n" + "\n".join(devices)
+              else:
+                return "⚠️  No CUDA GPUs found\nCPU-only mode"
+            except Exception as e:
+              return f"❌ Error: {e}"
+          
+          gr.Button("🔄 Refresh GPU Status", size="sm").click(fn=check_gpu_status, outputs=gpu_status)
+          
+          # Auto-check on load
+          gpu_status.value = check_gpu_status()
+      
+      gr.Markdown("---")
+      gr.Markdown("### 📂 Quick Access")
+      
+      with gr.Row():
+        with gr.Column():
+          gr.Markdown("**Processed Motions**")
+          gr.Markdown("`app/datasets/processed/`")
+          gr.Button("📁 Open Folder", size="sm").click(
+            fn=lambda: subprocess.run(["xdg-open", "app/datasets/processed"], check=False)
+          )
+        
+        with gr.Column():
+          gr.Markdown("**Training Checkpoints**")
+          gr.Markdown("`logs/rsl_rl/`")
+          gr.Button("📁 Open Folder", size="sm").click(
+            fn=lambda: subprocess.run(["xdg-open", "logs/rsl_rl"], check=False)
+          )
+        
+        with gr.Column():
+          gr.Markdown("**TensorBoard Logs**")
+          gr.Markdown("`logs/rsl_rl/*/summaries/`")
+          gr.Button("🌐 Open TensorBoard", size="sm").click(
+            fn=lambda: subprocess.run(["xdg-open", "http://localhost:6006"], check=False)
+          )
+      
+      gr.Markdown("---")
+      gr.Markdown("### 💡 Pro Tips")
+      
+      with gr.Accordion("🚀 Performance Optimization", open=False):
+        gr.Markdown("""
+        **Speed Up Training:**
+        - Use more environments (2048-4096) if you have VRAM
+        - Lower save interval (100-200) for faster checkpoints during development
+        - Use Quick presets for testing, Full for final runs
+        
+        **GPU Memory Management:**
+        - Monitor with: `watch -n 1 nvidia-smi`
+        - If OOM: Reduce num_envs
+        - G1 robot uses ~30GB for 1024 envs
+        
+        **Faster Processing:**
+        - Disable video rendering for quick NPZ creation
+        - Use lower output FPS (25-30) instead of 50
+        - Process short motion clips first to test
+        """)
+      
+      with gr.Accordion("🎯 Training Quality Tips", open=False):
+        gr.Markdown("""
+        **Getting Good Results:**
+        - **Velocity:** Reward > 80 = decent, > 100 = good, > 120 = excellent
+        - **Motion Imitation:** Reward increasing = learning, plateau = may need more time
+        - **Episode Length:** Should reach max (500) consistently
+        
+        **If Training Fails:**
+        - Robot falls immediately: Lower learning rate (1e-4)
+        - Reward decreases: Reduce batch size or learning rate
+        - No progress: Check that commands/motions are loading correctly
+        
+        **Hyperparameter Guidelines:**
+        - Learning rate: 5e-4 is safe default, 1e-3 for faster (riskier)
+        - Num envs: 1024 = baseline, 2048 = better, 4096 = best (if VRAM allows)
+        - Iterations: 5K = test, 15K = decent, 30K = good, 50K+ = publication
+        """)
+      
+      with gr.Accordion("🎨 Motion Creation Tips", open=False):
+        gr.Markdown("""
+        **CSV Motion Format:**
+        - One row per frame
+        - One column per joint (29 for Unitree G1)
+        - Joint angles in radians
+        - Header row with joint names (optional but recommended)
+        
+        **Quality Motions:**
+        - Smooth transitions (no sudden jumps > 0.5 rad)
+        - Physically feasible poses
+        - Balanced left/right movements
+        - Start and end in stable poses
+        
+        **LAFAN1 Library:**
+        - 496 professionally retargeted motions
+        - Organized by category (dance, sports, locomotion, etc.)
+        - Ready to use, no preprocessing needed
+        - Great for learning and testing
+        
+        **Custom Motion Guidelines:**
+        - Record at 30-60 FPS minimum
+        - 3-10 seconds is ideal length
+        - Test with short clips first
+        - Use motion capture or animation tools
+        """)
+      
+      with gr.Accordion("🐛 Troubleshooting Guide", open=False):
+        gr.Markdown("""
+        **Dashboard Issues:**
+        - Won't start: `pkill -f mjlab_gui.py` then relaunch
+        - Frozen: Hard refresh browser (Ctrl+Shift+R)
+        - Slow: Check CPU/GPU usage with `htop` and `nvidia-smi`
+        
+        **Training Issues:**
+        - Won't start: Check NPZ file exists and GPU is available
+        - Crashes: Reduce num_envs or lower learning rate
+        - No progress: Check TensorBoard for reward trends
+        - Out of memory: Reduce num_envs to 512
+        
+        **Visualization Issues:**
+        - Wrong task: Server auto-corrects, just restart visualization
+        - Motion file missing: Check params/env.yaml in checkpoint folder
+        - Viser won't load: Wait 15 seconds, then click "Load Viewer"
+        - Native viewer crashes: Use Viser instead
+        
+        **Processing Issues:**
+        - Video won't render: Check disk space and moviepy installation
+        - Slow: Disable video or reduce FPS
+        - CSV errors: Check format (columns = joints, rows = frames)
+        
+        **General:**
+        - Check collapsible logs in each tab
+        - Use copy button to share error messages
+        - Restart dashboard if things get stuck
+        - TensorBoard auto-recovers on GUI restart
+        """)
+      
+      with gr.Accordion("📚 Keyboard Shortcuts & Quick Actions", open=False):
+        gr.Markdown("""
+        **Browser:**
+        - `Ctrl+Shift+R` - Hard refresh (clears cache)
+        - `F5` - Soft refresh
+        - `Ctrl+F` - Search in page
+        - `Ctrl+T` - New tab for http://localhost:8080 or :6006
+        
+        **In Training:**
+        - Stop button stops gracefully (saves progress)
+        - Refresh updates metrics immediately
+        - Copy log button copies full console output
+        
+        **File Management:**
+        - Click folder buttons to open in file manager
+        - Timestamped folders prevent overwriting
+        - Delete old runs manually when disk space low
+        
+        **Monitoring:**
+        - TensorBoard: Real-time graphs (open tab 5)
+        - Viser: 3D visualization (tab 4)
+        - Logs: Detailed output (expand accordions)
+        """)
   
   gr.Markdown("---")
   gr.Markdown("""
