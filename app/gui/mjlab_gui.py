@@ -1398,23 +1398,52 @@ def get_viewer_output():
   
   return iframe_default, "Click 'Start Visualization' to view a trained policy", gr.Timer(active=False)
 
+# TensorBoard process manager
+tensorboard_manager = ProcessManager()
+
 def launch_tensorboard():
   """Launch TensorBoard for viewing training metrics."""
   try:
-    cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006"]
-    subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    return """✅ TensorBoard launched!
+    # Kill existing TensorBoard instances
+    subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
+                   stdout=subprocess.DEVNULL, 
+                   stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    
+    cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
+    tensorboard_manager.run_command(cmd)
+    
+    # Return iframe HTML
+    iframe_html = '<iframe src="http://localhost:6006" style="width: 100%; height: 800px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
+    status = """✅ TensorBoard launched!
 
-Open http://localhost:6006 in your browser to see:
-- Training curves
-- Reward metrics  
-- Loss plots
-- System performance
+Server starting at http://localhost:6006
+Wait 5-10 seconds for full initialization.
 
-Leave this running while you train or after to review results.
+Viewing metrics for: logs/rsl_rl/
+- All velocity tracking runs
+- All motion imitation runs
+- Scalars, histograms, graphs available
 """
+    return iframe_html, status
+    
   except Exception as e:
-    return f"❌ Error launching TensorBoard: {str(e)}"
+    error_html = '<div style="width: 100%; height: 800px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;">❌ Error starting TensorBoard</div>'
+    return error_html, f"❌ Error launching TensorBoard: {str(e)}"
+
+def stop_tensorboard():
+  """Stop TensorBoard server."""
+  subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
+                 stdout=subprocess.DEVNULL, 
+                 stderr=subprocess.DEVNULL)
+  stopped_html = '<div style="width: 100%; height: 800px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 TensorBoard stopped<br/><br/>Click "Launch" to restart</div>'
+  return stopped_html, "🛑 TensorBoard stopped"
+
+def get_tensorboard_status():
+  """Check if TensorBoard is running."""
+  if tensorboard_manager.is_running():
+    return "✅ TensorBoard is running at http://localhost:6006"
+  return "Click 'Launch TensorBoard' to start"
 
 # Build the GUI with world-class UX
 with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
@@ -1424,16 +1453,36 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
   # Global settings
   with gr.Accordion("⚙️ Global Settings", open=False):
     with gr.Row():
-      global_device = gr.Dropdown(
-        choices=["cuda:0", "cuda:1", "cpu"],
-        label="Device",
-        value="cuda:0",
-        info="GPU for faster training"
-      )
-      tensorboard_btn = gr.Button("📊 Launch TensorBoard", variant="secondary")
+      with gr.Column(scale=1):
+        global_device = gr.Dropdown(
+          choices=["cuda:0", "cuda:1", "cpu"],
+          label="Device",
+          value="cuda:0",
+          info="GPU for faster training"
+        )
+      
+      with gr.Column(scale=3):
+        gr.Markdown("### 📊 TensorBoard - Training Metrics Viewer")
+        with gr.Row():
+          tensorboard_launch_btn = gr.Button("▶️ Launch TensorBoard", variant="primary", size="sm")
+          tensorboard_stop_btn = gr.Button("⏹️ Stop", variant="stop", size="sm")
+          tensorboard_status_text = gr.Textbox(
+            label="Status",
+            value="Click 'Launch' to start",
+            lines=1,
+            interactive=False,
+            scale=2
+          )
     
-    tensorboard_output = gr.Textbox(label="TensorBoard Status", lines=3, interactive=False)
-    tensorboard_btn.click(fn=launch_tensorboard, outputs=tensorboard_output)
+    # TensorBoard viewer iframe
+    with gr.Accordion("📊 TensorBoard Viewer", open=False):
+      tensorboard_iframe = gr.HTML(
+        value='<div style="width: 100%; height: 800px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">📊 Click "Launch TensorBoard" above to view training metrics here</div>',
+        label="TensorBoard"
+      )
+    
+    tensorboard_launch_btn.click(fn=launch_tensorboard, outputs=[tensorboard_iframe, tensorboard_status_text])
+    tensorboard_stop_btn.click(fn=stop_tensorboard, outputs=[tensorboard_iframe, tensorboard_status_text])
   
   # Main workflow tabs with clear progression
   with gr.Tabs():
@@ -1556,6 +1605,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
         
         with gr.Column(scale=1):
           gr.Markdown("#### Training Progress")
+          gr.Markdown("💡 **Tip:** Open **📊 TensorBoard** tab for detailed metrics visualization!")
           
           # Metrics display
           with gr.Row():
@@ -1919,6 +1969,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
             
             with gr.Column(scale=1):
               gr.Markdown("**Training Progress**")
+              gr.Markdown("💡 **Tip:** Open **📊 TensorBoard** tab for detailed metrics visualization!")
               
               # Metrics display
               with gr.Row():
@@ -2180,7 +2231,70 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       start_viz_btn.click(fn=lambda: gr.Timer(active=True), outputs=viz_timer)
       stop_viz_btn.click(fn=lambda: gr.Timer(active=False), outputs=viz_timer)
     
-    # Tab 5: Help & Documentation
+    # Tab 5: TensorBoard Metrics
+    with gr.Tab("📊 TensorBoard"):
+      gr.Markdown("### Training Metrics Visualization")
+      gr.Markdown("*View reward curves, loss plots, and performance metrics for all your training runs*")
+      
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Controls")
+          
+          tb_launch_btn = gr.Button("▶️ Launch TensorBoard", variant="primary", size="lg")
+          tb_stop_btn = gr.Button("⏹️ Stop Server", variant="stop")
+          
+          tb_status = gr.Textbox(
+            label="Server Status",
+            value="Not running - Click 'Launch' to start",
+            lines=2,
+            interactive=False
+          )
+          
+          gr.Markdown("""
+          **What You'll See:**
+          - **Scalars:** Reward, loss, episode length over time
+          - **Distributions:** Policy outputs, value estimates
+          - **Histograms:** Weight distributions
+          - **Graphs:** Computation graph (if enabled)
+          - **Text:** Hyperparameters and system info
+          
+          **Tips:**
+          - Compare multiple runs using the left sidebar
+          - Smooth curves with the slider at top
+          - Download data as CSV
+          - Refresh automatically as training progresses
+          """)
+        
+        with gr.Column(scale=2):
+          gr.Markdown("#### Live Metrics Viewer")
+          
+          tb_iframe = gr.HTML(
+            value='<div style="width: 100%; height: 900px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Integration</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Click "Launch" to view training metrics</div><div style="font-size: 12px; color: #666; margin-top: 20px;">Server will start at http://localhost:6006</div></div>',
+            label="TensorBoard Viewer"
+          )
+      
+      gr.Markdown("""
+      **🎓 Using TensorBoard:**
+      
+      1. **Launch** - Click the button above to start the server
+      2. **Wait** - Takes 5-10 seconds to initialize  
+      3. **Explore** - Use tabs at top (Scalars, Distributions, etc.)
+      4. **Compare** - Select multiple runs in left sidebar
+      5. **Refresh** - Auto-updates as training produces new data
+      
+      **Common Views:**
+      - **reward_mean** - Overall policy performance
+      - **episode_length** - How long robot survives
+      - **policy_loss** - Learning progress
+      - **value_loss** - Critic training quality
+      
+      **Access directly:** http://localhost:6006
+      """)
+      
+      tb_launch_btn.click(fn=launch_tensorboard, outputs=[tb_iframe, tb_status])
+      tb_stop_btn.click(fn=stop_tensorboard, outputs=[tb_iframe, tb_status])
+    
+    # Tab 6: Help & Documentation
     with gr.Tab("📖 Help & Examples"):
       gr.Markdown("""
       ## Complete Training Workflow Guide
