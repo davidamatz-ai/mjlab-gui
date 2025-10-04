@@ -2248,7 +2248,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
           
           tb_status = gr.Textbox(
             label="Server Status",
-            value="⏳ Server auto-started at launch - Loading in background...",
+            value="✅ TensorBoard running at http://localhost:6006\nClick 'Load Metrics Now' to view in iframe",
             lines=2,
             interactive=False
           )
@@ -2272,7 +2272,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
           gr.Markdown("#### Live Metrics Viewer")
           
           tb_iframe = gr.HTML(
-            value='<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">⏳</div><div style="font-size: 24px;">TensorBoard Auto-Starting...</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Server will auto-load in ~10 seconds</div><div style="font-size: 12px; color: #666; margin-top: 20px;">Or click "Load Metrics Now" below to load manually</div></div>',
+            value='<div style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Running</div><div style="font-size: 14px; color: #4CAF50; margin-top: 10px;">Auto-started at http://localhost:6006</div><div style="font-size: 12px; color: #999; margin-top: 20px;">Click "Load Metrics Now" below or<br/>open <a href="http://localhost:6006" target="_blank" style="color: #4CAF50;">http://localhost:6006</a> in new tab</div></div>',
             label="TensorBoard Viewer"
           )
       
@@ -2294,8 +2294,8 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       **Access directly:** http://localhost:6006
       """)
       
-      # Define timer for auto-loading (starts active since server auto-starts)
-      tb_timer = gr.Timer(value=2, active=True)
+      # Define timer for auto-loading (starts inactive, activate when user clicks Launch)
+      tb_timer = gr.Timer(value=2, active=False)
       
       # Button to manually load iframe
       tb_load_btn = gr.Button("🔄 Load Metrics Now", variant="secondary")
@@ -2514,23 +2514,31 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
         with gr.Column():
           gr.Markdown("**Processed Motions**")
           gr.Markdown("`app/datasets/processed/`")
-          gr.Button("📁 Open Folder", size="sm").click(
-            fn=lambda: subprocess.run(["xdg-open", "app/datasets/processed"], check=False)
-          )
+          def open_processed_folder():
+            subprocess.run(["xdg-open", "app/datasets/processed"], check=False)
+            return None
+          
+          gr.Button("📁 Open Folder", size="sm").click(fn=open_processed_folder)
         
         with gr.Column():
           gr.Markdown("**Training Checkpoints**")
           gr.Markdown("`logs/rsl_rl/`")
-          gr.Button("📁 Open Folder", size="sm").click(
-            fn=lambda: subprocess.run(["xdg-open", "logs/rsl_rl"], check=False)
-          )
+          
+          def open_checkpoints_folder():
+            subprocess.run(["xdg-open", "logs/rsl_rl"], check=False)
+            return None
+          
+          gr.Button("📁 Open Folder", size="sm").click(fn=open_checkpoints_folder)
         
         with gr.Column():
           gr.Markdown("**TensorBoard Logs**")
           gr.Markdown("`logs/rsl_rl/*/summaries/`")
-          gr.Button("🌐 Open TensorBoard", size="sm").click(
-            fn=lambda: subprocess.run(["xdg-open", "http://localhost:6006"], check=False)
-          )
+          
+          def open_tensorboard_browser():
+            subprocess.run(["xdg-open", "http://localhost:6006"], check=False)
+            return None
+          
+          gr.Button("🌐 Open TensorBoard", size="sm").click(fn=open_tensorboard_browser)
       
       gr.Markdown("---")
       gr.Markdown("### 💡 Pro Tips")
