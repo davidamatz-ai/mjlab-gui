@@ -979,8 +979,9 @@ Processing log:
   except Exception as e:
     return f"❌ Error: {str(e)}"
 
-def start_motion_training(task, npz_file, num_envs, max_iterations, save_interval, learning_rate, device):
-  """Start motion imitation training."""
+def start_motion_training(task, npz_file, num_envs, max_iterations, save_interval, learning_rate, device,
+                         resume, resume_checkpoint, record_video, video_interval):
+  """Start motion imitation training with optional resume and video recording."""
   if not npz_file:
     return "❌ Please select a processed NPZ file first"
   
@@ -991,19 +992,56 @@ def start_motion_training(task, npz_file, num_envs, max_iterations, save_interva
   try:
     motion_name = npz_path.parent.name
     
-    cmd = [
-      "uv", "run", "python", "app/scripts/train_motion_local.py",
-      "--task", task,
-      "--motion-file", str(npz_path.absolute()),
-      "--num-envs", str(int(num_envs)),
-      "--max-iterations", str(int(max_iterations)),
-      "--save-interval", str(int(save_interval)),
-      "--learning-rate", str(learning_rate),
-      "--device", device,
-    ]
+    # If resuming, use core train.py directly with resume flags
+    if resume and resume_checkpoint:
+      checkpoint_path = get_checkpoint_path(resume_checkpoint)
+      if checkpoint_path and Path(checkpoint_path).exists():
+        run_folder = Path(checkpoint_path).parent.name
+        
+        cmd = [
+          "uv", "run", "train",
+          task,
+          "--registry-name", "local/motion",
+          "--env.commands.motion.motion-file", str(npz_path.absolute()),
+          "--env.scene.num-envs", str(int(num_envs)),
+          "--agent.max-iterations", str(int(max_iterations)),
+          "--agent.save-interval", str(int(save_interval)),
+          "--agent.algorithm.learning-rate", str(learning_rate),
+          "--agent.logger", "tensorboard",
+          "--agent.resume",
+          "--agent.load-run", run_folder,
+          "--agent.load-checkpoint", Path(checkpoint_path).name,
+          "--device", device,
+        ]
+      else:
+        return f"❌ Resume checkpoint not found: {checkpoint_path}"
+    else:
+      # Normal training (not resuming)
+      cmd = [
+        "uv", "run", "python", "app/scripts/train_motion_local.py",
+        "--task", task,
+        "--motion-file", str(npz_path.absolute()),
+        "--num-envs", str(int(num_envs)),
+        "--max-iterations", str(int(max_iterations)),
+        "--save-interval", str(int(save_interval)),
+        "--learning-rate", str(learning_rate),
+        "--device", device,
+      ]
+    
+    # Add video recording if enabled
+    if record_video:
+      cmd.extend(["--video", "--video-interval", str(int(video_interval))])
     
     env = {"MUJOCO_GL": "egl"}
     trainer.run_command(cmd, env)
+    
+    resume_info = ""
+    if resume and resume_checkpoint:
+      resume_info = f"\n🔄 RESUMING from: {resume_checkpoint}"
+    
+    video_info = ""
+    if record_video:
+      video_info = f"\n🎬 Recording videos every {int(video_interval)} iterations"
     
     output = f"""🎭 Motion Imitation Training Started!
 
@@ -1014,10 +1052,10 @@ Num Envs: {int(num_envs)}
 Max Iterations: {int(max_iterations)} (~{int(max_iterations)*0.008:.1f} hours)
 Save Interval: {int(save_interval)}
 Learning Rate: {learning_rate}
-Device: {device}
+Device: {device}{resume_info}{video_info}
 
 Training will save checkpoints to:
-  logs/rsl_rl/g1_tracking/[timestamp]/
+  logs/rsl_rl/g1_tracking/[timestamp]_{motion_name}/
 
 Training log:
 """
@@ -2095,6 +2133,51 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
                 precision=6
               )
               
+              gr.Markdown("**Advanced Options**")
+              
+              # Resume training for motion imitation
+              motion_resume = gr.Checkbox(
+                label="Resume from Checkpoint",
+                value=False,
+                info="Continue training from a saved checkpoint"
+              )
+              
+              motion_resume_checkpoint = gr.Dropdown(
+                choices=[c for c in format_checkpoint_list() if "Motion Imitation" in c or "tracking" in c.lower()],
+                label="Checkpoint to Resume",
+                visible=False,
+                info="Select tracking checkpoint to continue from"
+              )
+              
+              # Show/hide based on checkbox
+              motion_resume.change(
+                fn=lambda x: gr.Dropdown(visible=x),
+                inputs=motion_resume,
+                outputs=motion_resume_checkpoint
+              )
+              
+              # Video recording for motion imitation
+              motion_record_video = gr.Checkbox(
+                label="Record Training Videos",
+                value=False,
+                info="Save videos periodically"
+              )
+              
+              motion_video_interval = gr.Number(
+                label="Video Interval",
+                value=2000,
+                visible=False,
+                precision=0,
+                info="Record every N iterations"
+              )
+              
+              # Show/hide video interval
+              motion_record_video.change(
+                fn=lambda x: gr.Number(visible=x),
+                inputs=motion_record_video,
+                outputs=motion_video_interval
+              )
+              
               with gr.Row():
                 start_motion_train_btn = gr.Button("🎭 Start Imitation Training", variant="primary", size="lg")
                 stop_motion_train_btn = gr.Button("⏹️ Stop", variant="stop")
@@ -2212,7 +2295,8 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       # Motion training handlers
       start_motion_train_btn.click(
         fn=start_motion_training,
-        inputs=[motion_task, npz_file_dropdown, motion_num_envs, motion_max_iter, motion_save_interval, motion_lr, global_device],
+        inputs=[motion_task, npz_file_dropdown, motion_num_envs, motion_max_iter, motion_save_interval, motion_lr, global_device,
+                motion_resume, motion_resume_checkpoint, motion_record_video, motion_video_interval],
         outputs=motion_training_output
       )
       
