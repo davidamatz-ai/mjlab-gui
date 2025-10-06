@@ -71,14 +71,28 @@ def export_checkpoint_to_onnx(checkpoint_path: str, task: str, output_dir: str =
         # Load configs
         env_cfg = load_cfg_from_registry(task, "env_cfg_entry_point")
         agent_cfg = load_cfg_from_registry(task, "rl_cfg_entry_point")
-        
+
+        # For motion tracking tasks, load the motion file from training params
+        if "Tracking" in task:
+            import re
+            params_file = checkpoint_path.parent / "params" / "env.yaml"
+            if params_file.exists():
+                with open(params_file, 'r') as f:
+                    content = f.read()
+                    # Extract motion_file path using regex
+                    match = re.search(r'motion_file:\s*(.+)', content)
+                    if match:
+                        motion_file = match.group(1).strip()
+                        print(f"[INFO] Loading motion file from training params: {motion_file}")
+                        env_cfg.commands.motion.motion_file = motion_file
+
         # Determine device
         device = "cuda:0" if torch.cuda.is_available() else "cpu"
-        
+
         # Create a minimal runner just to load the checkpoint
         import gymnasium as gym
         from mjlab.rl import RslRlVecEnvWrapper
-        
+
         # Create environment with single env for export
         env_cfg.scene.num_envs = 1
         env = gym.make(task, cfg=env_cfg, device=device)
@@ -87,10 +101,10 @@ def export_checkpoint_to_onnx(checkpoint_path: str, task: str, output_dir: str =
         # Create runner and load checkpoint
         runner = OnPolicyRunner(env, asdict(agent_cfg), log_dir=str(checkpoint_path.parent), device=device)
         runner.load(str(checkpoint_path), map_location=device)
-        
-        # Get policy and normalizer
-        policy = runner.alg.actor_critic
-        normalizer = runner.alg.actor_critic.actor_obs_normalizer if hasattr(runner.alg.actor_critic, 'actor_obs_normalizer') else None
+
+        # Get policy and normalizer from the algorithm
+        policy = runner.alg.policy
+        normalizer = runner.alg.policy.actor_obs_normalizer if runner.alg.policy.actor_obs_normalization else None
         
         # Export based on task type
         if "Tracking" in task:
@@ -103,6 +117,16 @@ def export_checkpoint_to_onnx(checkpoint_path: str, task: str, output_dir: str =
                 filename="policy.onnx",
                 verbose=True
             )
+
+            # Attach metadata for deployment
+            print("📝 Attaching ONNX metadata...")
+            from mjlab.tasks.tracking.rl.exporter import attach_onnx_metadata
+            attach_onnx_metadata(
+                env.unwrapped,
+                run_path=str(checkpoint_path.parent),
+                path=str(output_dir),
+                filename="policy.onnx"
+            )
         else:
             print("🎯 Exporting velocity tracking policy...")
             export_velocity_policy_as_onnx(
@@ -112,7 +136,7 @@ def export_checkpoint_to_onnx(checkpoint_path: str, task: str, output_dir: str =
                 filename="policy.onnx",
                 verbose=True
             )
-        
+
         env.close()
         
         output_file = output_dir / "policy.onnx"

@@ -172,6 +172,8 @@ class ProcessManager:
 trainer = ProcessManager()
 viewer = ProcessManager()
 motion_processor = ProcessManager()
+sim2sim_manager = ProcessManager()
+sim2real_manager = ProcessManager()
 
 def list_recent_checkpoints():
   """List recent training checkpoints with metadata."""
@@ -275,7 +277,7 @@ def start_velocity_training(task, num_envs, max_iterations, save_interval, learn
     # Add video recording if enabled
     if record_video:
       cmd.extend([
-        "--video",
+        "--video", "True",
         "--video-interval", str(int(video_interval))
       ])
     
@@ -1030,7 +1032,7 @@ def start_motion_training(task, npz_file, num_envs, max_iterations, save_interva
     
     # Add video recording if enabled
     if record_video:
-      cmd.extend(["--video", "--video-interval", str(int(video_interval))])
+      cmd.extend(["--video", "True", "--video-interval", str(int(video_interval))])
     
     env = {"MUJOCO_GL": "egl"}
     trainer.run_command(cmd, env)
@@ -1428,6 +1430,463 @@ def stop_visualization():
   stopped_html = '<div style="width: 100%; height: 600px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 Visualization stopped<br/><br/>Click "Start Visualization" to restart</div>'
   return stopped_html, "🛑 Visualization stopped"
 
+def detect_task_from_checkpoint(checkpoint_path):
+  """Detect task type from checkpoint path."""
+  checkpoint_str = str(checkpoint_path).lower()
+  if "tracking" in checkpoint_str or "g1_tracking" in checkpoint_str:
+    return "Mjlab-Tracking-Flat-Unitree-G1-Play"
+  elif "velocity" in checkpoint_str or "g1_velocity" in checkpoint_str:
+    return "Mjlab-Velocity-Flat-Unitree-G1-Play"
+  return "Mjlab-Tracking-Flat-Unitree-G1-Play"  # Default to tracking
+
+def auto_export_onnx_if_needed(checkpoint_path_display):
+  """Auto-export checkpoint to ONNX if not already exported."""
+  # Convert display name to actual path
+  actual_path = get_checkpoint_path(checkpoint_path_display)
+  if not actual_path or not Path(actual_path).exists():
+    return False, f"❌ Checkpoint not found: {checkpoint_path_display}"
+
+  checkpoint_path = Path(actual_path)
+  onnx_dir = checkpoint_path.parent / "onnx_export"
+  onnx_file = onnx_dir / "policy.onnx"
+
+  if onnx_file.exists():
+    return True, f"✅ ONNX found: {onnx_file.name}"
+
+  # Auto-export
+  task = detect_task_from_checkpoint(checkpoint_path)
+  try:
+    script_path = Path(__file__).parent.parent / "scripts" / "export_onnx.py"
+    cmd = [
+      "uv", "run", "python",
+      str(script_path),
+      str(checkpoint_path),
+      task,
+      str(onnx_dir)
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+    if result.returncode == 0 and onnx_file.exists():
+      return True, f"✅ Auto-exported to ONNX: {onnx_file.name}"
+    else:
+      return False, f"❌ Auto-export failed: {result.stderr}"
+  except Exception as e:
+    return False, f"❌ Auto-export error: {str(e)}"
+
+def check_ros2_workspace():
+  """Check if ROS 2 workspace is built and ready."""
+  try:
+    env = os.environ.copy()
+    env.pop('CONDA_DEFAULT_ENV', None)
+    env.pop('CONDA_PREFIX', None)
+    env.pop('VIRTUAL_ENV', None)
+
+    # Check ROS 2 installation
+    result = subprocess.run([
+      "bash", "-c",
+      "source /opt/ros/humble/setup.bash 2>/dev/null && which ros2"
+    ], capture_output=True, text=True, env=env, timeout=5)
+
+    if result.returncode != 0:
+      return False, "❌ ROS 2 Humble not installed"
+
+    # Check motion_tracking_controller workspace (now at ~/colcon_ws)
+    workspace_path = Path.home() / "colcon_ws"
+    if not (workspace_path / "install" / "setup.bash").exists():
+      return False, f"❌ Workspace not built: {workspace_path}"
+
+    # Check if package is available
+    result = subprocess.run([
+      "bash", "-c",
+      f"source /opt/ros/humble/setup.bash && source {workspace_path}/install/setup.bash && ros2 pkg list | grep motion_tracking_controller"
+    ], capture_output=True, text=True, env=env, timeout=5)
+
+    if result.returncode != 0 or "motion_tracking_controller" not in result.stdout:
+      return False, "❌ motion_tracking_controller package not found"
+
+    return True, f"✅ ROS 2 workspace ready: {workspace_path}"
+
+  except subprocess.TimeoutExpired:
+    return False, "❌ ROS 2 check timed out"
+  except Exception as e:
+    return False, f"❌ ROS 2 check failed: {str(e)}"
+
+def test_robot_connection_ssh(robot_ip, robot_user="unitree"):
+  """Test SSH connection to robot over WiFi."""
+  try:
+    result = subprocess.run([
+      "ssh", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no",
+      f"{robot_user}@{robot_ip}", "echo 'Connection successful'"
+    ], capture_output=True, text=True, timeout=10)
+
+    if result.returncode == 0:
+      return True, f"✅ SSH connection successful to {robot_ip}"
+    else:
+      return False, f"❌ SSH connection failed: {result.stderr}"
+  except subprocess.TimeoutExpired:
+    return False, f"❌ SSH connection timed out to {robot_ip}"
+  except Exception as e:
+    return False, f"❌ SSH connection error: {str(e)}"
+
+def check_robot_prerequisites_ssh(robot_ip, robot_user="unitree"):
+  """Check if robot has ROS 2 and motion_tracking_controller installed."""
+  try:
+    # Check ROS 2
+    result = subprocess.run([
+      "ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}",
+      "source /opt/ros/humble/setup.bash && which ros2"
+    ], capture_output=True, text=True, timeout=10)
+
+    if result.returncode != 0:
+      return False, "❌ ROS 2 not found on robot"
+
+    # Check motion_tracking_controller
+    result = subprocess.run([
+      "ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}",
+      "source /opt/ros/humble/setup.bash && ros2 pkg list | grep motion_tracking_controller"
+    ], capture_output=True, text=True, timeout=10)
+
+    if result.returncode != 0:
+      return False, "❌ motion_tracking_controller not found on robot"
+
+    return True, "✅ Robot prerequisites met"
+
+  except Exception as e:
+    return False, f"❌ Robot check failed: {str(e)}"
+
+def start_sim2sim(checkpoint_path, robot_type, start_step, ext_pos_corr):
+  """Start sim2sim testing with motion_tracking_controller."""
+  try:
+    if not checkpoint_path or checkpoint_path == "No checkpoints found":
+      return "❌ Please select a valid checkpoint", "No checkpoint selected"
+
+    # Stop any existing sim2sim process gracefully
+    sim2sim_manager.stop()
+
+    # Wait a moment for ROS 2 processes to fully shut down
+    import time
+    time.sleep(2)
+
+    # Kill any remaining ROS 2 processes to prevent context conflicts
+    subprocess.run(["pkill", "-f", "ros2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", "joy_teleop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", "mujoco"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+
+    # Auto-export to ONNX if needed
+    success, message = auto_export_onnx_if_needed(checkpoint_path)
+
+    if not success:
+      return message, "Auto-export failed"
+
+    # Get actual checkpoint path
+    actual_checkpoint_path = get_checkpoint_path(checkpoint_path)
+    checkpoint_path = Path(actual_checkpoint_path)
+    onnx_dir = checkpoint_path.parent / "onnx_export"
+    onnx_file = onnx_dir / "policy.onnx"
+
+    export_status = message  # Save for status display
+    
+    # Check if ROS 2 is available (use clean environment to avoid conda conflicts)
+    try:
+      # Unset conda environment variables and source ROS 2
+      env = os.environ.copy()
+      env.pop('CONDA_DEFAULT_ENV', None)
+      env.pop('CONDA_PREFIX', None)
+      env.pop('CONDA_PROMPT_MODIFIER', None)
+      env.pop('VIRTUAL_ENV', None)
+      env['LD_LIBRARY_PATH'] = "/usr/lib/x86_64-linux-gnu:" + env.get('LD_LIBRARY_PATH', '')
+      
+      result = subprocess.run([
+        "bash", "-c", 
+        "source /opt/ros/humble/setup.bash && which ros2"
+      ], capture_output=True, text=True, env=env)
+      
+      if result.returncode != 0:
+        return "❌ ROS 2 not found. Please install ROS 2 Humble first.", "ROS 2 not installed"
+    except Exception:
+      return "❌ ROS 2 not found. Please install ROS 2 Humble first.", "ROS 2 not installed"
+    
+    # Check if motion_tracking_controller package is available
+    try:
+      env = os.environ.copy()
+      env.pop('CONDA_DEFAULT_ENV', None)
+      env.pop('CONDA_PREFIX', None)
+      env.pop('CONDA_PROMPT_MODIFIER', None)
+      env.pop('VIRTUAL_ENV', None)
+      env['LD_LIBRARY_PATH'] = "/usr/lib/x86_64-linux-gnu:" + env.get('LD_LIBRARY_PATH', '')
+      
+      workspace_path = Path.home() / "colcon_ws"
+      result = subprocess.run([
+        "bash", "-c",
+        f"source /opt/ros/humble/setup.bash && source {workspace_path}/install/setup.bash && ros2 pkg list | grep motion_tracking_controller"
+      ], capture_output=True, text=True, env=env)
+      
+      if result.returncode != 0 or "motion_tracking_controller" not in result.stdout:
+        # Fallback to mjlab simulation
+        sim2sim_script = Path(__file__).parent.parent / "scripts" / "sim2sim_simple.py"
+        if sim2sim_script.exists():
+          task = detect_task_from_checkpoint(checkpoint_path)
+          cmd = [
+            "python3", str(sim2sim_script),
+            "--checkpoint", str(checkpoint_path),
+            "--task", task,
+            "--robot_type", robot_type,
+            "--start_step", str(int(start_step))
+          ]
+          if ext_pos_corr:
+            cmd.append("--ext_pos_corr")
+          
+          env = os.environ.copy()
+          env['PYTHONUNBUFFERED'] = '1'
+          sim2sim_manager.run_command(cmd, env)
+          
+          status = f"""🔄 Sim2Sim Testing Started (mjlab fallback)
+
+Robot: {robot_type.upper()}
+Policy: {checkpoint_path.name}
+Task: {task}
+Start Step: {start_step}
+Ext Pos Corr: {ext_pos_corr}
+
+Using mjlab simulation (motion_tracking_controller not built).
+The simulation should open automatically.
+"""
+          return "🔄 Starting sim2sim testing (mjlab fallback)...", status
+        else:
+          return """❌ motion_tracking_controller package not built
+
+The motion_tracking_controller package needs to be built first. This requires:
+1. Installing legged_control2 framework
+2. Building the motion_tracking_controller package
+
+For now, you can test your policies using the existing mjlab simulation:
+- Go to the "🎭 Motion Imitation" tab
+- Load your checkpoint and run the simulation
+- This will test your policy in the mjlab environment
+
+To complete the ROS 2 setup, you'll need to install the legged_control2 framework.""", "Package not built"
+    except Exception:
+      return "❌ Could not check motion_tracking_controller package availability", "Package check failed"
+    
+    # Build ROS launch command
+    cmd = [
+      "ros2", "launch", "motion_tracking_controller", "mujoco.launch.py",
+      f"robot_type:={robot_type}",
+      f"policy_path:={onnx_file.absolute()}",
+      f"start_step:={int(start_step)}",
+      f"ext_pos_corr:={str(ext_pos_corr).lower()}"
+    ]
+    
+    # Set up environment for ROS (clean environment to avoid conda conflicts)
+    env = os.environ.copy()
+    env.pop('CONDA_DEFAULT_ENV', None)
+    env.pop('CONDA_PREFIX', None)
+    env.pop('CONDA_PROMPT_MODIFIER', None)
+    env.pop('VIRTUAL_ENV', None)
+    env['LD_LIBRARY_PATH'] = "/usr/lib/x86_64-linux-gnu:" + env.get('LD_LIBRARY_PATH', '')
+    env['PYTHONUNBUFFERED'] = '1'
+    
+    # Start the process with ROS 2 and workspace sourced
+    workspace_path = Path.home() / "colcon_ws"
+    full_cmd = ["bash", "-c", f"source /opt/ros/humble/setup.bash && source {workspace_path}/install/setup.bash && {' '.join(cmd)}"]
+    sim2sim_manager.run_command(full_cmd, env)
+    
+    status = f"""🔄 Sim2Sim Testing Started (motion_tracking_controller)
+
+{export_status}
+
+Robot: {robot_type.upper()}
+Policy: {checkpoint_path.name}
+ONNX: {onnx_file.name}
+Start Step: {start_step}
+Ext Pos Corr: {ext_pos_corr}
+
+Using motion_tracking_controller with MuJoCo simulation.
+This provides the full ROS 2 sim2sim functionality.
+
+MuJoCo simulation should open automatically.
+Use joystick for teleop control if needed.
+"""
+
+    return "🔄 Starting sim2sim testing (motion_tracking_controller)...", status
+    
+  except Exception as e:
+    return f"❌ Error starting sim2sim: {str(e)}", "Sim2Sim failed"
+
+def stop_sim2sim():
+  """Stop sim2sim testing."""
+  sim2sim_manager.stop()
+  
+  # Kill any remaining ROS 2 processes to prevent context conflicts
+  subprocess.run(["pkill", "-f", "ros2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  subprocess.run(["pkill", "-f", "joy_teleop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  subprocess.run(["pkill", "-f", "mujoco"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  
+  return "🛑 Sim2Sim stopped", "🛑 Sim2Sim testing stopped"
+
+def get_sim2sim_output():
+  """Get sim2sim output."""
+  if sim2sim_manager.is_running():
+    output = sim2sim_manager.get_all_output()
+    if not output.strip():
+      return "🔄 Starting sim2sim process...\n\n✅ Process is running (waiting for output)", gr.Timer(active=True)
+    return output, gr.Timer(active=True)
+  else:
+    return "🛑 Sim2Sim not running", gr.Timer(active=False)
+
+def start_sim2real(checkpoint_path, robot_type, robot_ip, robot_user, start_step, ext_pos_corr):
+  """Start sim2real testing with SSH deployment to Jetson Orin."""
+  try:
+    if not checkpoint_path or checkpoint_path == "No checkpoints found":
+      return "❌ Please select a valid checkpoint", "No checkpoint selected"
+
+    if not robot_ip:
+      return "❌ Please provide robot IP address", "No IP address"
+
+    # Stop any existing sim2real process
+    sim2real_manager.stop()
+    import time
+    time.sleep(1)
+
+    # Auto-export to ONNX if needed
+    success, message = auto_export_onnx_if_needed(checkpoint_path)
+
+    if not success:
+      return message, "Auto-export failed"
+
+    # Get actual checkpoint path
+    actual_checkpoint_path = get_checkpoint_path(checkpoint_path)
+    checkpoint_path = Path(actual_checkpoint_path)
+    onnx_dir = checkpoint_path.parent / "onnx_export"
+    onnx_file = onnx_dir / "policy.onnx"
+    export_status = message
+
+    # Test SSH connection to robot
+    success, conn_message = test_robot_connection_ssh(robot_ip, robot_user)
+    if not success:
+      return f"""{conn_message}
+
+Unable to connect to robot via SSH.
+
+Please check:
+1. Robot is powered on
+2. Robot IP is correct ({robot_ip})
+3. WiFi connection is established
+4. SSH keys are set up (run: ssh-copy-id {robot_user}@{robot_ip})
+""", "SSH connection failed"
+
+    # Check robot prerequisites
+    success, prereq_message = check_robot_prerequisites_ssh(robot_ip, robot_user)
+    if not success:
+      return f"""{prereq_message}
+
+Robot prerequisites not met.
+
+Please ensure the robot (Jetson Orin) has:
+1. ROS 2 Humble installed
+2. motion_tracking_controller package built
+3. Workspace sourced in .bashrc
+""", "Robot prerequisites failed"
+
+    # Create remote policy directory
+    remote_policy_dir = f"/home/{robot_user}/policies"
+    remote_policy_path = f"{remote_policy_dir}/{onnx_file.name}"
+
+    subprocess.run([
+      "ssh", f"{robot_user}@{robot_ip}",
+      f"mkdir -p {remote_policy_dir}"
+    ], check=True)
+
+    # Copy ONNX file to robot via SCP
+    scp_result = subprocess.run([
+      "scp", str(onnx_file),
+      f"{robot_user}@{robot_ip}:{remote_policy_path}"
+    ], capture_output=True, text=True)
+
+    if scp_result.returncode != 0:
+      return f"❌ Failed to copy ONNX to robot: {scp_result.stderr}", "SCP failed"
+
+    # Build ROS launch command to run on robot
+    ros_cmd = (
+      f"source /opt/ros/humble/setup.bash && "
+      f"source ~/colcon_ws/install/setup.bash && "
+      f"ros2 launch motion_tracking_controller real.launch.py "
+      f"robot_type:={robot_type} "
+      f"policy_path:={remote_policy_path} "
+      f"start_step:={int(start_step)} "
+      f"ext_pos_corr:={str(ext_pos_corr).lower()}"
+    )
+
+    # Execute via SSH in background, redirect output to file
+    ssh_cmd = [
+      "ssh", f"{robot_user}@{robot_ip}",
+      f"bash -c '{ros_cmd} > /tmp/sim2real.log 2>&1 &'"
+    ]
+
+    subprocess.run(ssh_cmd, check=True)
+
+    # Start monitoring the log file
+    monitor_cmd = [
+      "ssh", f"{robot_user}@{robot_ip}",
+      "tail -f /tmp/sim2real.log"
+    ]
+
+    sim2real_manager.run_command(monitor_cmd)
+
+    status = f"""🤖 Sim2Real Deployment Started (SSH → Jetson Orin)
+
+{export_status}
+
+Robot IP: {robot_ip}
+Robot User: {robot_user}
+Robot Type: {robot_type.upper()}
+Policy: {checkpoint_path.name}
+ONNX: {onnx_file.name}
+Remote Path: {remote_policy_path}
+Start Step: {start_step}
+Ext Pos Corr: {ext_pos_corr}
+
+⚠️  REAL ROBOT DEPLOYMENT - USE WITH CAUTION!
+
+Policy deployed via SSH/WiFi to Jetson Orin on robot.
+Robot should enter standby controller in the beginning.
+
+Use the Unitree remote (joystick) to control:
+- Standby controller (joint position control): L1 + A
+- Motion tracking controller (the policy): R1 + A
+- E-stop (damping): B
+
+Monitoring robot log output via SSH...
+"""
+
+    return "🤖 Deploying policy to robot via SSH...", status
+    
+  except Exception as e:
+    return f"❌ Error starting sim2real: {str(e)}", "Sim2Real failed"
+
+def stop_sim2real():
+  """Stop sim2real testing."""
+  sim2real_manager.stop()
+  
+  # Kill any remaining ROS 2 processes to prevent context conflicts
+  subprocess.run(["pkill", "-f", "ros2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  subprocess.run(["pkill", "-f", "joy_teleop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  subprocess.run(["pkill", "-f", "mujoco"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  
+  return "🛑 Sim2Real stopped", "🛑 Sim2Real testing stopped"
+
+def get_sim2real_output():
+  """Get sim2real output."""
+  if sim2real_manager.is_running():
+    output = sim2real_manager.get_all_output()
+    if not output.strip():
+      return "🔄 Starting sim2real process...\n\n✅ Process is running (waiting for output)", gr.Timer(active=True)
+    return output, gr.Timer(active=True)
+  else:
+    return "🛑 Sim2Real not running", gr.Timer(active=False)
+
 def get_viewer_output():
   """Get live viewer output and return (iframe_html, log_text)."""
   iframe_loading = '''<div style="width: 100%; height: 600px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
@@ -1464,6 +1923,7 @@ def get_viewer_output():
   
   return iframe_default, "Click 'Start Visualization' to view a trained policy", gr.Timer(active=False)
 
+
 # TensorBoard process manager
 tensorboard_manager = ProcessManager()
 
@@ -1471,41 +1931,41 @@ def launch_tensorboard():
   """Launch TensorBoard for viewing training metrics."""
   try:
     # Kill existing TensorBoard instances
-    subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
-                   stdout=subprocess.DEVNULL, 
+    subprocess.run(["pkill", "-9", "-f", "tensorboard"],
+                   stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
     time.sleep(1)
-    
+
     cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
     tensorboard_manager.run_command(cmd)
-    
+
     # Show loading state (iframe will load when ready)
-    loading_html = '''<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
+    loading_html = '''<div style="width: 100%; height: 1200px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
       <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
       <div style="font-size: 20px; margin-bottom: 10px;">TensorBoard Starting...</div>
       <div style="font-size: 14px; color: #999;">Server will auto-load when ready (~10 seconds)</div>
       <div style="font-size: 14px; color: #999; margin-top: 10px;">Or open <a href="http://localhost:6006" target="_blank" style="color: #4CAF50;">http://localhost:6006</a> in a new tab</div>
     </div>'''
-    
-    status = """⏳ TensorBoard starting...
+
+    status = """⏳ TensorBoard restarting...
 
 Server: http://localhost:6006
-Wait 10 seconds for auto-load, or click 'Load Metrics' button below.
+Wait 10 seconds for auto-load, or click 'Reload Iframe' button.
 
 Viewing: logs/rsl_rl/ (all training runs)
 """
     return loading_html, status
-    
+
   except Exception as e:
-    error_html = '<div style="width: 100%; height: 900px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;">❌ Error starting TensorBoard</div>'
+    error_html = '<div style="width: 100%; height: 1200px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;">❌ Error starting TensorBoard</div>'
     return error_html, f"❌ Error launching TensorBoard: {str(e)}"
 
 def stop_tensorboard():
   """Stop TensorBoard server."""
-  subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
-                 stdout=subprocess.DEVNULL, 
+  subprocess.run(["pkill", "-9", "-f", "tensorboard"],
+                 stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL)
-  stopped_html = '<div style="width: 100%; height: 800px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 TensorBoard stopped<br/><br/>Click "Launch" to restart</div>'
+  stopped_html = '<div style="width: 100%; height: 1200px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 TensorBoard stopped<br/><br/>Click "Restart Server" to launch</div>'
   return stopped_html, "🛑 TensorBoard stopped"
 
 def export_checkpoint_to_onnx(checkpoint_path, task):
@@ -1565,19 +2025,19 @@ Check the checkpoint and task match correctly."""
 
 def get_tensorboard_status():
   """Check if TensorBoard is running and auto-load iframe when ready."""
-  iframe_loading = '''<div style="width: 100%; height: 900px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
+  iframe_loading = '''<div style="width: 100%; height: 1200px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
     <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
     <div style="font-size: 20px; margin-bottom: 10px;">TensorBoard Starting...</div>
     <div style="font-size: 14px; color: #999;">Waiting for server...</div>
   </div>'''
-  
-  iframe_ready = '<iframe src="http://localhost:6006" style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
-  
-  iframe_default = '<div style="width: 100%; height: 900px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Integration</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Click "Launch" to view training metrics</div></div>'
-  
+
+  iframe_ready = '<iframe src="http://localhost:6006" style="width: 100%; height: 1200px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
+
+  iframe_default = '<div style="width: 100%; height: 1200px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Integration</div><div style="font-size: 14px; color: #999; margin-top: 10px;">Click "Restart Server" to view training metrics</div></div>'
+
   if tensorboard_manager.is_running():
     output = tensorboard_manager.get_all_output()
-    
+
     # Check if TensorBoard server has started
     if "TensorBoard" in output and ("http://0.0.0.0:6006" in output or "Serving TensorBoard" in output):
       # Server is ready - load iframe and stop timer
@@ -1585,12 +2045,12 @@ def get_tensorboard_status():
     else:
       # Still starting
       return iframe_loading, "⏳ Starting TensorBoard server...", gr.Timer(active=True)
-  
+
   elif tensorboard_manager.process:
     # Process ended
-    return iframe_default, "Click 'Launch TensorBoard' to start", gr.Timer(active=False)
-  
-  return iframe_default, "Click 'Launch TensorBoard' to start", gr.Timer(active=False)
+    return iframe_default, "Click 'Restart Server' to start", gr.Timer(active=False)
+
+  return iframe_default, "Click 'Restart Server' to start", gr.Timer(active=False)
 
 # Build the GUI with world-class UX
 with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
@@ -1606,56 +2066,355 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
     # Tab 1: Getting Started (Beginner)
     with gr.Tab("🚀 Getting Started"):
       gr.Markdown("""
-      ## Welcome to mjlab Training Studio!
-      
-      Choose your learning path:
+      # Welcome to mjlab Training Studio!
+
+      **Professional GPU-accelerated robot training with complete deployment pipeline**
+
+      Train humanoid robots to walk, run, dance, and perform complex motions — then deploy them to real hardware.
       """)
-      
+
+      with gr.Accordion("🎯 Complete Workflow Overview", open=True):
+        gr.Markdown("""
+        ## Full Pipeline: Train → Test → Deploy
+
+        ```
+        1. Train Policy (GPU) → 2. Visualize (3D Sim) → 3. Export ONNX → 4. Sim2Sim Test → 5. Sim2Real Deploy
+           ├─ Velocity Tracking       ├─ Viser Viewer      ├─ Auto-export    ├─ ROS 2 + MuJoCo  ├─ WiFi SSH
+           └─ Motion Imitation        └─ TensorBoard       └─ Metadata       └─ Local testing   └─ Jetson Orin
+        ```
+
+        **Training**: GPU-parallel simulation with 512-4096 environments (MuJoCo Warp)
+        **Testing**: Local sim2sim validation before robot deployment
+        **Deployment**: WiFi SSH to Jetson Orin on robot
+        """)
+
       with gr.Row():
-        with gr.Column(scale=1):
-          gr.Markdown("### 🎯 Quick Start: Velocity Tracking")
+        with gr.Column():
+          gr.Markdown("### 🎯 Path 1: Velocity Tracking (Beginner)")
           gr.Markdown("""
-          **What it does:** Robot learns to walk, run, turn, and strafe
-          
-          **Best for:** Beginners, testing the system
-          
-          **Time:** 30 minutes for basic training
-          
-          **Result:** Robot that follows velocity commands
+          **Goal**: Train a robot that walks, runs, turns, and strafes like a video game character
+
+          **Time**: 30 min (Quick) → 2 hours (Standard) → 8 hours (Full)
+
+          **Workflow**:
+          1. **Train** → Tab 2: Select "⚡ Quick" preset → Start Training
+          2. **Monitor** → Watch live metrics + TensorBoard (Tab 8)
+          3. **Visualize** → Tab 4: View trained behavior in 3D
+          4. **Deploy** → Tabs 6-7: Sim2Sim testing → Real robot
+
+          **Best for**: First-time users, testing the system, learning basics
+
+          **Output**: Robot that responds to velocity commands (-1 to +1 m/s forward, strafe, turn)
           """)
-          
-          quick_start_btn = gr.Button("🎯 Start Quick Training", variant="primary", size="lg")
-          
-        with gr.Column(scale=1):
-          gr.Markdown("### 🎭 Advanced: Motion Imitation")
+
+          quick_start_btn = gr.Button("🎯 Go to Velocity Training →", variant="primary", size="lg")
+
+        with gr.Column():
+          gr.Markdown("### 🎭 Path 2: Motion Imitation (Advanced)")
           gr.Markdown("""
-          **What it does:** Robot learns to imitate specific motions
-          
-          **Best for:** Advanced users, custom behaviors
-          
-          **Time:** 1-2 hours for full training
-          
-          **Result:** Robot that performs your motion
+          **Goal**: Train a robot to perform specific motions (dance, sports, gestures)
+
+          **Time**: 30 min (process) + 4 hours (train) + 10 min (test/deploy)
+
+          **Workflow**:
+          1. **Process Motion** → Tab 3: Browse 496 LAFAN1 motions OR upload CSV
+          2. **Train** → Tab 3: Select processed motion → Start training
+          3. **Visualize** → Tab 4: See robot perform your motion in 3D
+          4. **Deploy** → Tabs 6-7: Test locally → Deploy to robot
+
+          **Best for**: Advanced users, custom behaviors, complex movements
+
+          **Output**: Robot that imitates your motion sequence with precise timing
           """)
-          
-          motion_start_btn = gr.Button("🎭 Start Motion Training", variant="primary", size="lg")
-      
+
+          motion_start_btn = gr.Button("🎭 Go to Motion Imitation →", variant="primary", size="lg")
+
+      with gr.Accordion("📋 GUI Tabs Overview", open=False):
+        gr.Markdown("""
+        ## All Available Tabs
+
+        | Tab | Purpose | When to Use |
+        |-----|---------|-------------|
+        | **🚀 Getting Started** | You are here | Overview and navigation |
+        | **🎯 Velocity Tracking** | Train walking/running | Beginner training, locomotion |
+        | **🎭 Motion Imitation** | Train custom motions | Advanced users, specific behaviors |
+        | **🎮 Test & Visualize** | View trained policies | After training completes |
+        | **📁 Browse Datasets** | Manage training data | Find/organize processed motions |
+        | **🔧 Sim2Sim Testing** | Local ONNX testing | Before robot deployment |
+        | **🤖 Sim2Real Deploy** | WiFi robot deployment | Deploy to physical robot |
+        | **📊 TensorBoard** | Training metrics | Monitor reward curves, losses |
+        | **📖 Help & Examples** | Documentation | Troubleshooting, examples |
+
+        **Navigate using the tabs at the top of the page**
+        """)
+
+      with gr.Accordion("⚡ Quick Start: Your First Robot in 30 Minutes", open=False):
+        gr.Markdown("""
+        ## Absolute Beginner Tutorial
+
+        **No prior experience needed! Just follow these steps:**
+
+        ### Step 1: Start Training (2 minutes)
+        1. Click **"🎯 Velocity Tracking"** tab at top
+        2. Click **"⚡ Quick (30 min)"** preset button
+        3. Click **"🎯 Start Training"** button
+        4. ✅ Training begins! Watch live progress below
+
+        ### Step 2: Monitor Progress (30 minutes)
+        - **Iteration**: Target 5,000 iterations (~30 min at 200 it/s)
+        - **Mean Reward**: Should increase from ~0 to 50-100+
+        - **Episode Length**: Should stabilize around 500 steps
+        - **ETA**: Countdown shows time remaining
+
+        **While waiting**: Click **"📊 TensorBoard"** tab to see live reward curves
+
+        ### Step 3: Visualize Result (1 minute)
+        1. When training finishes, click **"🎮 Test & Visualize"** tab
+        2. Your checkpoint auto-selects (most recent)
+        3. Click **"🎮 Start Visualization"**
+        4. Wait ~15 seconds for 3D viewer to load
+        5. **Watch your robot walk!** 🎉
+
+        ### Step 4 (Optional): Test Locally (5 minutes)
+        1. Go to **"🔧 Sim2Sim Testing"** tab
+        2. Select same checkpoint
+        3. Click **"Start Sim2Sim"**
+        4. MuJoCo window opens with real-time ONNX inference
+
+        ### Step 5 (Optional): Deploy to Robot
+        1. Go to **"🤖 Sim2Real Deploy"** tab
+        2. Enter robot WiFi IP (e.g., 192.168.1.100)
+        3. Click **"Start Sim2Real"**
+        4. Policy auto-uploads and runs on Jetson Orin
+        5. Use joystick to activate: R1+A (policy), L1+A (standby), B (e-stop)
+
+        **Total time**: 30 min training + 1 min viz + (optional) 5 min deploy
+        """)
+
+      with gr.Accordion("🎓 Training Workflows Explained", open=False):
+        gr.Markdown("""
+        ## Velocity Tracking: Locomotion Control
+
+        **What the robot learns**:
+        - Walk forward/backward (-1.0 to +1.0 m/s)
+        - Strafe left/right (-0.5 to +0.5 m/s)
+        - Turn in place (-1.0 to +1.0 rad/s)
+        - Smooth gait transitions
+        - Balance and stability
+
+        **Training presets**:
+        - ⚡ **Quick** (5k iter, 30 min): Basic locomotion test
+        - 📊 **Standard** (15k iter, 2 hours): Good walking behavior
+        - 🏆 **Full** (30k iter, 8 hours): Publication-quality results
+
+        **Advanced options**:
+        - Resume from checkpoint (continue training)
+        - Video recording (save periodic videos)
+        - Parallel envs (512-16k, more = faster but more GPU memory)
+        - Learning rate tuning (default 1e-3 works well)
+
+        ---
+
+        ## Motion Imitation: Custom Behaviors
+
+        **Step 1: Process Motion Data** (Tab 3 → Step 1)
+        - **LAFAN1 Library**: 496 pre-made motions (dance, sports, locomotion)
+        - **Custom CSV**: Upload your own motion (29 DOF, any FPS)
+        - **Processing**: Interpolates to 50 FPS, renders video preview
+        - **Output**: `app/datasets/processed/<motion>_<timestamp>/motion.npz`
+
+        **Step 2: Train Robot** (Tab 3 → Step 2)
+        - Select processed NPZ from dropdown
+        - Configure (default 30k iterations ≈ 4 hours)
+        - Monitor live progress + TensorBoard
+        - **Output**: `logs/rsl_rl/g1_tracking/<timestamp>_<motion>/model_XXX.pt`
+
+        **Step 3: Test & Deploy** (Tabs 4, 6, 7)
+        - Visualize in 3D to verify quality
+        - Sim2Sim testing before robot
+        - Sim2Real deployment to physical hardware
+
+        **CSV Format** (if uploading custom):
+        ```csv
+        joint_1,joint_2,joint_3,...,joint_29
+        0.1,0.2,0.3,...,0.0
+        0.12,0.21,0.31,...,0.01
+        ...
+        ```
+        29 columns (joints), any number of rows (frames), any FPS (auto-interpolates to 50 FPS)
+        """)
+
+      with gr.Accordion("🚀 Deployment Pipeline", open=False):
+        gr.Markdown("""
+        ## Export → Sim2Sim → Sim2Real
+
+        ### 1. ONNX Export (Automatic)
+        **What**: Converts PyTorch checkpoint (.pt) to ONNX format (.onnx) for deployment
+        **When**: Auto-triggered when clicking Sim2Sim or Sim2Real
+        **Output**: `logs/.../onnx_export/policy.onnx` (includes metadata: joint names, stiffness, damping)
+        **Manual**: Tab 5 → Export tab (if needed)
+
+        ### 2. Sim2Sim Testing (Tab 6)
+        **Purpose**: Test ONNX policy locally before robot deployment
+        **Setup**: Requires ROS 2 Humble + motion_tracking_controller workspace
+        **How it works**:
+        - Launches MuJoCo simulation with ROS 2 controller
+        - Runs ONNX inference (same code path as real robot)
+        - Real-time execution (1x speed, matches robot)
+        - Opens in separate MuJoCo window
+
+        **Workflow**:
+        1. Select checkpoint from dropdown
+        2. Click "Start Sim2Sim"
+        3. MuJoCo window opens (~10 seconds)
+        4. Watch robot perform motion in real-time
+
+        ### 3. Sim2Real Deployment (Tab 7)
+        **Purpose**: Deploy policy to real robot over WiFi
+        **Hardware**: Unitree G1/Go1 with Jetson Orin onboard computer
+        **Connection**: WiFi SSH (no Ethernet cable needed)
+
+        **Prerequisites** (one-time setup):
+        ```bash
+        # On your laptop
+        ssh-copy-id unitree@<robot_ip>  # Set up SSH keys
+
+        # On robot (Jetson Orin)
+        sudo apt install ros-humble-desktop  # Install ROS 2
+        # Build motion_tracking_controller workspace
+        # Add to .bashrc: source ~/colcon_ws/install/setup.bash
+        ```
+
+        **Deployment Workflow**:
+        1. Power on robot + connect to WiFi
+        2. Go to Tab 7 in GUI
+        3. Enter Robot IP (e.g., 192.168.1.100)
+        4. Enter Robot Username (default: unitree)
+        5. Click "Start Sim2Real"
+        6. **Auto-sequence**:
+           - Exports ONNX (if needed)
+           - Tests SSH connection
+           - Checks robot prerequisites
+           - Copies ONNX to robot via SCP
+           - Launches ROS 2 controller via SSH
+        7. **Robot control** (Unitree joystick):
+           - **L1+A**: Standby mode (safe default)
+           - **R1+A**: Activate policy (starts motion)
+           - **B**: Emergency stop (damping mode)
+
+        **Safety**: Robot starts in standby mode, requires manual joystick activation
+
+        **Monitoring**: Live SSH log output shows robot status in GUI
+        """)
+
+      with gr.Accordion("💡 Tips & Best Practices", open=False):
+        gr.Markdown("""
+        ## Training Tips
+
+        **GPU Utilization**:
+        - More parallel envs = faster learning but more VRAM
+        - 2048 envs ≈ 12 GB VRAM (good balance)
+        - 4096 envs ≈ 20 GB VRAM (for big GPUs)
+        - Monitor: `nvidia-smi` in terminal
+
+        **Convergence**:
+        - Velocity: Mean reward should reach 50-100+ (Quick preset)
+        - Motion: Mean reward varies by motion difficulty
+        - Watch TensorBoard for smooth learning curves
+        - If plateau early: Increase learning rate or iterations
+
+        **Resume Training**:
+        - Use "Resume from Checkpoint" if training interrupted
+        - Continues from exact saved iteration
+        - Useful for extending short runs to longer ones
+
+        **Video Recording**:
+        - Records policy execution periodically during training
+        - Saved in checkpoint folder
+        - Adds ~5% training time overhead
+
+        ---
+
+        ## Visualization Tips
+
+        **3D Viewer (Viser)**:
+        - Drag to rotate camera
+        - Scroll to zoom
+        - Right-click + drag to pan
+        - Auto-loops motion continuously
+
+        **TensorBoard**:
+        - Auto-started on GUI launch (port 6006)
+        - Compare multiple runs side-by-side
+        - Smooth curves with slider (top left)
+        - Export charts as PNG/SVG
+
+        ---
+
+        ## Deployment Tips
+
+        **Sim2Sim**:
+        - Always test locally before robot deployment
+        - Verifies ONNX export worked correctly
+        - Checks policy quality in real-time
+
+        **Sim2Real**:
+        - Start with simple motions (walking) before complex (dancing)
+        - Keep robot on soft surface during initial tests
+        - Always have emergency stop ready (B button)
+        - Monitor robot temperature and battery
+        - Stop if robot behavior looks unstable
+
+        **Troubleshooting**:
+        - Check collapsible logs in each tab
+        - Use "Reload" buttons to refresh data
+        - Hard-refresh browser if UI freezes (Ctrl+Shift+R)
+        - Kill processes: `pkill -f mjlab_gui.py`
+        """)
+
+      with gr.Accordion("📊 Performance Guide", open=False):
+        gr.Markdown("""
+        ## Hardware Requirements
+
+        | Component | Minimum | Recommended | Professional |
+        |-----------|---------|-------------|--------------|
+        | **GPU** | GTX 1080 (8 GB) | RTX 3090 (24 GB) | RTX 6000 Ada (48 GB) |
+        | **RAM** | 16 GB | 32 GB | 64+ GB |
+        | **CPU** | 4 cores | 8+ cores | 16+ cores |
+        | **Storage** | 50 GB | 100 GB | 500 GB+ |
+
+        ## Training Speed (1024 envs)
+
+        | GPU | Iteration Speed | Time (5k iter) |
+        |-----|----------------|----------------|
+        | RTX 3090 | 200-300 it/s | 15-25 min |
+        | RTX 4090 | 250-350 it/s | 12-20 min |
+        | RTX 6000 Ada | 300-400 it/s | 10-15 min |
+
+        ## Processing Times
+
+        | Motion Length | Frames | Process | Video Render |
+        |--------------|--------|---------|--------------|
+        | Short (20s) | 1,000 | 3 sec | 5 sec |
+        | Medium (60s) | 3,000 | 10 sec | 10 sec |
+        | Long (120s+) | 6,000+ | 20 sec | 20 sec |
+
+        **Note**: Video rendering is optional (toggle in Tab 3)
+        """)
+
       gr.Markdown("""
       ---
-      ### 📚 What You'll Learn
-      
-      **Velocity Tracking** teaches the robot fundamental locomotion:
-      - Walking forward/backward at different speeds
-      - Strafing left/right
-      - Turning in place
-      - Standing still
-      - Responding to random commands
-      
-      **Motion Imitation** teaches the robot to copy specific movements:
-      - Dance moves, gestures, or gaits
-      - Complex multi-step sequences
-      - Precise timing and coordination
-      - Custom behaviors from motion capture
+      ## 🎯 Next Steps
+
+      **Beginners**: Click the **"🎯 Go to Velocity Training →"** button above to start your first robot!
+
+      **Advanced Users**: Click **"🎭 Go to Motion Imitation →"** to train custom behaviors
+
+      **Need Help?**: Check **Tab 9: 📖 Help & Examples** for detailed documentation
+
+      ---
+
+      **🤖 Built with GPU-accelerated MuJoCo Warp | 🚀 Complete train-to-deploy pipeline | 🎯 Supports Unitree G1 & Go1**
       """)
     
     # Tab 2: Velocity Tracking (Intermediate)
@@ -1860,6 +2619,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       )
       
       stop_train_btn.click(fn=stop_training, outputs=training_output)
+      copy_training_log_btn.click(fn=lambda x: x, inputs=training_output, outputs=gr.Textbox(visible=False))
       refresh_train_btn.click(
         fn=get_training_metrics,
         outputs=[
@@ -1873,7 +2633,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
         ]
       )
     
-    # Tab 3: Motion Imitation (Advanced)
+    # Tab 4: Motion Imitation (Advanced)
     with gr.Tab("🎭 Motion Imitation"):
       gr.Markdown("### Train a Motion Imitation Policy")
       gr.Markdown("*Robot learns to imitate specific motions from your data*")
@@ -2290,6 +3050,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       )
       
       stop_processing_btn.click(fn=stop_motion_processing, outputs=processing_output)
+      copy_processing_log_btn.click(fn=lambda x: x, inputs=processing_output, outputs=gr.Textbox(visible=False))
       open_npz_folder_btn.click(fn=open_npz_folder, outputs=processing_output)
       
       # Motion training handlers
@@ -2301,8 +3062,9 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       )
       
       stop_motion_train_btn.click(fn=stop_training, outputs=motion_training_output)
+      copy_motion_training_log_btn.click(fn=lambda x: x, inputs=motion_training_output, outputs=gr.Textbox(visible=False))
     
-    # Tab 4: Visualization & Testing
+    # Tab 5: Visualization & Testing
     with gr.Tab("🎮 Test & Visualize"):
       gr.Markdown("### Test Your Trained Policies")
       gr.Markdown("*Load and visualize your trained robots*")
@@ -2421,6 +3183,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       - Watch the robot's learned behaviors
       """)
       
+      
       def refresh_checkpoints():
         """Refresh checkpoint list and return updated dropdown."""
         new_checkpoints = format_checkpoint_list()
@@ -2462,89 +3225,269 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       # Start timer when visualization starts
       start_viz_btn.click(fn=lambda: gr.Timer(active=True), outputs=viz_timer)
       stop_viz_btn.click(fn=lambda: gr.Timer(active=False), outputs=viz_timer)
+      
     
-    # Tab 5: TensorBoard Metrics
-    with gr.Tab("📊 TensorBoard"):
-      gr.Markdown("### Training Metrics Visualization")
-      gr.Markdown("*View reward curves, loss plots, and performance metrics for all your training runs*")
+    # Tab 6: Sim2Sim Testing
+    with gr.Tab("🔄 Sim2Sim"):
+      gr.Markdown("### Sim2Sim Testing")
+      gr.Markdown("*Test your trained policies in simulation using mjlab environment*")
       
       with gr.Row():
         with gr.Column(scale=1):
-          gr.Markdown("#### Controls")
+          gr.Markdown("#### Configuration")
           
-          tb_launch_btn = gr.Button("▶️ Launch TensorBoard", variant="primary", size="lg")
-          tb_stop_btn = gr.Button("⏹️ Stop Server", variant="stop")
-          
-          tb_status = gr.Textbox(
-            label="Server Status",
-            value="✅ TensorBoard running at http://localhost:6006\nClick 'Load Metrics Now' to view in iframe",
-            lines=2,
-            interactive=False
+          sim2sim_checkpoint = gr.Dropdown(
+            choices=initial_checkpoints,
+            value=initial_value,
+            label="🎯 Select Checkpoint",
+            info="Choose a trained policy to test"
           )
           
-          gr.Markdown("""
-          **What You'll See:**
-          - **Scalars:** Reward, loss, episode length over time
-          - **Distributions:** Policy outputs, value estimates
-          - **Histograms:** Weight distributions
-          - **Graphs:** Computation graph (if enabled)
-          - **Text:** Hyperparameters and system info
+          sim2sim_robot_type = gr.Dropdown(
+            choices=["g1", "go1"],
+            value="g1",
+            label="🤖 Robot Type",
+            info="Select robot model"
+          )
           
-          **Tips:**
-          - Compare multiple runs using the left sidebar
-          - Smooth curves with the slider at top
-          - Download data as CSV
-          - Refresh automatically as training progresses
-          """)
+          sim2sim_start_step = gr.Number(
+            value=0,
+            label="📍 Start Step",
+            info="Motion start step (0 = beginning)"
+          )
+          
+          sim2sim_ext_pos_corr = gr.Checkbox(
+            label="🔧 External Position Correction",
+            value=False,
+            info="Enable external position correction"
+          )
+          
+          with gr.Row():
+            sim2sim_start_btn = gr.Button("▶️ Start Sim2Sim", variant="primary", size="lg")
+            sim2sim_stop_btn = gr.Button("⏹️ Stop", variant="stop")
         
         with gr.Column(scale=2):
-          gr.Markdown("#### Live Metrics Viewer")
-          
-          tb_iframe = gr.HTML(
-            value='<div style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;"><div style="font-size: 48px; margin-bottom: 20px;">📊</div><div style="font-size: 24px;">TensorBoard Running</div><div style="font-size: 14px; color: #4CAF50; margin-top: 10px;">Auto-started at http://localhost:6006</div><div style="font-size: 12px; color: #999; margin-top: 20px;">Click "Load Metrics Now" below or<br/>open <a href="http://localhost:6006" target="_blank" style="color: #4CAF50;">http://localhost:6006</a> in new tab</div></div>',
-            label="TensorBoard Viewer"
+          gr.Markdown("#### Output")
+          sim2sim_output = gr.Textbox(
+            label="Sim2Sim Log",
+            lines=20,
+            max_lines=30,
+            show_copy_button=True,
+            interactive=False
           )
       
+      # Auto-refresh sim2sim output
+      sim2sim_timer = gr.Timer(active=False)
+      sim2sim_timer.tick(fn=get_sim2sim_output, outputs=[sim2sim_output, sim2sim_timer])
+      
+      # Event handlers
+      sim2sim_start_btn.click(
+        fn=start_sim2sim,
+        inputs=[sim2sim_checkpoint, sim2sim_robot_type, sim2sim_start_step, sim2sim_ext_pos_corr],
+        outputs=[gr.Textbox(visible=False), sim2sim_output]
+      )
+      sim2sim_stop_btn.click(
+        fn=stop_sim2sim,
+        outputs=[gr.Textbox(visible=False), sim2sim_output]
+      )
+      
+      # Start timer when sim2sim starts
+      sim2sim_start_btn.click(fn=lambda: gr.Timer(active=True), outputs=sim2sim_timer)
+      sim2sim_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=sim2sim_timer)
+    
+    # Tab 7: Sim2Real Testing
+    with gr.Tab("🤖 Sim2Real"):
+      gr.Markdown("### Sim2Real Deployment via SSH")
+      gr.Markdown("*Deploy trained policies to real robots over WiFi using SSH to Jetson Orin*")
+      
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Configuration")
+          
+          sim2real_checkpoint = gr.Dropdown(
+            choices=initial_checkpoints,
+            value=initial_value,
+            label="🎯 Select Checkpoint",
+            info="Choose a trained policy to deploy"
+          )
+          
+          sim2real_robot_type = gr.Dropdown(
+            choices=["g1", "go1"],
+            value="g1",
+            label="🤖 Robot Type",
+            info="Select robot model"
+          )
+
+          sim2real_robot_ip = gr.Textbox(
+            value="",
+            label="🌐 Robot IP Address",
+            info="WiFi IP of robot's Jetson Orin (e.g., 192.168.1.100)",
+            placeholder="192.168.1.100"
+          )
+
+          sim2real_robot_user = gr.Textbox(
+            value="unitree",
+            label="👤 Robot Username",
+            info="SSH username on robot (default: unitree)"
+          )
+          
+          sim2real_start_step = gr.Number(
+            value=0,
+            label="📍 Start Step",
+            info="Motion start step (0 = beginning)"
+          )
+          
+          sim2real_ext_pos_corr = gr.Checkbox(
+            label="🔧 External Position Correction",
+            value=False,
+            info="Enable external position correction"
+          )
+          
+          with gr.Row():
+            sim2real_start_btn = gr.Button("▶️ Start Sim2Real", variant="primary", size="lg")
+            sim2real_stop_btn = gr.Button("⏹️ Stop", variant="stop")
+        
+        with gr.Column(scale=2):
+          gr.Markdown("#### Output")
+          sim2real_output = gr.Textbox(
+            label="Sim2Real Log",
+            lines=20,
+            max_lines=30,
+            show_copy_button=True,
+            interactive=False
+          )
+      
+      # Auto-refresh sim2real output
+      sim2real_timer = gr.Timer(active=False)
+      sim2real_timer.tick(fn=get_sim2real_output, outputs=[sim2real_output, sim2real_timer])
+      
+      # Event handlers
+      sim2real_start_btn.click(
+        fn=start_sim2real,
+        inputs=[sim2real_checkpoint, sim2real_robot_type, sim2real_robot_ip, sim2real_robot_user, sim2real_start_step, sim2real_ext_pos_corr],
+        outputs=[gr.Textbox(visible=False), sim2real_output]
+      )
+      sim2real_stop_btn.click(
+        fn=stop_sim2real,
+        outputs=[gr.Textbox(visible=False), sim2real_output]
+      )
+      
+      # Start timer when sim2real starts
+      sim2real_start_btn.click(fn=lambda: gr.Timer(active=True), outputs=sim2real_timer)
+      sim2real_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=sim2real_timer)
+    
+    # Tab 8: TensorBoard Metrics
+    with gr.Tab("📊 TensorBoard"):
+      gr.Markdown("### Training Metrics Visualization")
+      gr.Markdown("*Live reward curves, loss plots, and performance metrics - auto-loaded and ready to use*")
+
+      # Auto-load iframe since TensorBoard auto-starts on GUI launch
+      tb_iframe = gr.HTML(
+        value='<iframe src="http://localhost:6006" style="width: 100%; height: 1200px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>',
+        label="TensorBoard Live Viewer"
+      )
+
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Server Controls")
+
+          tb_status = gr.Textbox(
+            label="Server Status",
+            value="✅ TensorBoard auto-started at http://localhost:6006\nMetrics should load in iframe above (~10 seconds)",
+            lines=3,
+            interactive=False
+          )
+
+          with gr.Row():
+            tb_reload_btn = gr.Button("🔄 Reload Iframe", variant="primary")
+            tb_stop_btn = gr.Button("⏹️ Stop Server", variant="stop")
+            tb_launch_btn = gr.Button("▶️ Restart Server", variant="secondary")
+
+          gr.Markdown("""
+          **📊 Quick Access:**
+          - [Open in New Tab →](http://localhost:6006)
+          - [Full Screen Mode →](http://localhost:6006)
+
+          **🎓 Navigation:**
+          - **Scalars**: Reward curves, losses, metrics
+          - **Graphs**: Network architecture
+          - **Distributions**: Weight/bias distributions
+          - **Histograms**: Activation patterns
+
+          **⚡ Pro Tips:**
+          - Use left sidebar to filter runs
+          - Shift+click to select multiple curves
+          - Smoothing slider reduces noise
+          - Download charts as PNG/SVG
+          """)
+
+        with gr.Column(scale=1):
+          gr.Markdown("#### Key Metrics to Monitor")
+
+          gr.Markdown("""
+          **🎯 Performance Indicators:**
+
+          **Reward Metrics** (Higher = Better):
+          - `Episode/cumulative_reward_mean` - Overall policy quality
+          - `Episode/cumulative_reward_median` - Typical performance
+
+          **Loss Functions** (Lower = Better):
+          - `Loss/value_function` - Critic accuracy
+          - `Loss/surrogate` - Policy gradient loss
+          - `Loss/learning_rate` - LR schedule tracking
+
+          **Policy Statistics**:
+          - `Policy/mean_noise_std` - Exploration level
+          - `Policy/entropy` - Action diversity
+
+          **Training Health**:
+          - `Train/mean_reward` - Short-term performance
+          - `Perf/total_fps` - Training throughput
+          - `Perf/collection_time` - Data efficiency
+
+          ---
+
+          **📈 What to Look For:**
+          - Steady reward increase = good training
+          - Flat reward = needs tuning (LR, PPO params)
+          - Oscillating reward = reduce LR or batch size
+          - Value loss decreasing = critic learning well
+          """)
+
       gr.Markdown("""
-      **🎓 Using TensorBoard:**
-      
-      1. **Launch** - Click the button above to start the server
-      2. **Wait** - Takes 5-10 seconds to initialize  
-      3. **Explore** - Use tabs at top (Scalars, Distributions, etc.)
-      4. **Compare** - Select multiple runs in left sidebar
-      5. **Refresh** - Auto-updates as training produces new data
-      
-      **Common Views:**
-      - **reward_mean** - Overall policy performance
-      - **episode_length** - How long robot survives
-      - **policy_loss** - Learning progress
-      - **value_loss** - Critic training quality
-      
-      **Access directly:** http://localhost:6006
+      ---
+      **🎓 TensorBoard Quick Start:**
+
+      1. **Auto-loaded** - Iframe shows metrics automatically (wait ~10s after GUI start)
+      2. **Compare Runs** - Left sidebar lets you select/deselect training runs
+      3. **Zoom & Pan** - Click and drag on charts, scroll to zoom
+      4. **Smooth Curves** - Use smoothing slider (top left) to reduce noise
+      5. **Export** - Download individual charts or full data
+
+      **💡 Troubleshooting:**
+      - **Iframe blank?** → Wait 10s, then click "Reload Iframe"
+      - **Metrics not updating?** → Refresh browser or reload iframe
+      - **Server stopped?** → Click "Restart Server" button
+      - **Need full screen?** → Click "Open in New Tab" link above
       """)
-      
-      # Define timer for auto-loading (starts inactive, activate when user clicks Launch)
+
+      # Timer for auto-refresh if needed
       tb_timer = gr.Timer(value=2, active=False)
-      
-      # Button to manually load iframe
-      tb_load_btn = gr.Button("🔄 Load Metrics Now", variant="secondary")
-      
+
       def load_tensorboard_iframe():
-        iframe_html = '<iframe src="http://localhost:6006" style="width: 100%; height: 900px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
-        return iframe_html
-      
+        """Reload TensorBoard iframe."""
+        return '<iframe src="http://localhost:6006" style="width: 100%; height: 1200px; border: 2px solid #4CAF50; border-radius: 8px;" title="TensorBoard"></iframe>'
+
+      tb_reload_btn.click(fn=load_tensorboard_iframe, outputs=tb_iframe)
       tb_launch_btn.click(fn=launch_tensorboard, outputs=[tb_iframe, tb_status])
       tb_stop_btn.click(fn=stop_tensorboard, outputs=[tb_iframe, tb_status])
-      tb_load_btn.click(fn=load_tensorboard_iframe, outputs=tb_iframe)
-      
-      # Auto-refresh to detect when server is ready
+
+      # Auto-refresh to detect when server is ready (optional - only if manually restarted)
       tb_timer.tick(fn=get_tensorboard_status, outputs=[tb_iframe, tb_status, tb_timer])
-      
-      # Start timer when launching
       tb_launch_btn.click(fn=lambda: gr.Timer(active=True), outputs=tb_timer)
       tb_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=tb_timer)
     
-    # Tab 6: Help & Documentation
+    # Tab 9: Help & Documentation
     with gr.Tab("📖 Help & Examples"):
       gr.Markdown("""
       ## Complete Training Workflow Guide
@@ -2670,7 +3613,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       **Ready to start?** Go to the **"🚀 Getting Started"** tab and choose your path!
       """)
     
-    # Tab 7: Settings (moved to end)
+    # Tab 10: Settings (moved to end)
     with gr.Tab("⚙️ Settings"):
       gr.Markdown("### Global Configuration")
       gr.Markdown("*Settings and system information*")
@@ -2941,27 +3884,6 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
     ]
   )
   
-  # Copy log button handlers
-  copy_training_log_btn.click(
-    fn=lambda log: log,
-    inputs=[training_output],
-    outputs=[training_output],
-    js="(log) => {navigator.clipboard.writeText(log); return log;}"
-  )
-  
-  copy_processing_log_btn.click(
-    fn=lambda log: log,
-    inputs=[processing_output],
-    outputs=[processing_output],
-    js="(log) => {navigator.clipboard.writeText(log); return log;}"
-  )
-  
-  copy_motion_training_log_btn.click(
-    fn=lambda log: log,
-    inputs=[motion_training_output],
-    outputs=[motion_training_output],
-    js="(log) => {navigator.clipboard.writeText(log); return log;}"
-  )
 
 if __name__ == "__main__":
   print("=" * 80)
@@ -2974,14 +3896,14 @@ if __name__ == "__main__":
   print("🎭 Motion imitation: Complete workflow")
   print("🌐 Web interface starting...")
   print("\n" + "=" * 80 + "\n")
-  
+
   # Auto-start TensorBoard server
   try:
-    subprocess.run(["pkill", "-9", "-f", "tensorboard"], 
-                   stdout=subprocess.DEVNULL, 
+    subprocess.run(["pkill", "-9", "-f", "tensorboard"],
+                   stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
     time.sleep(1)
-    
+
     tb_cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
     tensorboard_manager.run_command(tb_cmd)
     print("✅ TensorBoard server starting at http://localhost:6006")
