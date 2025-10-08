@@ -1,0 +1,620 @@
+{
+  "source_file": "/home/mitch/Repositories/mjlab/app/datasets/LAFAN1_Retargeting_Dataset_Split/g1/fight1_subject2.csv",
+  "total_frames": 7347,
+  "num_segments": 61,
+  "boundaries": [
+    0,
+    35,
+    489,
+    622,
+    757,
+    835,
+    1195,
+    1483,
+    1659,
+    1737,
+    1827,
+    1893,
+    2307,
+    2967,
+    3016,
+    3076,
+    3118,
+    3233,
+    3306,
+    3396,
+    3454,
+    3519,
+    3639,
+    3676,
+    3764,
+    3860,
+    3963,
+    4043,
+    4132,
+    4336,
+    4392,
+    4442,
+    4559,
+    4711,
+    4752,
+    4847,
+    4891,
+    4986,
+    5046,
+    5098,
+    5167,
+    5234,
+    5273,
+    5344,
+    5520,
+    5570,
+    5729,
+    5786,
+    5907,
+    6075,
+    6323,
+    6595,
+    6665,
+    6702,
+    6738,
+    6795,
+    7112,
+    7195,
+    7227,
+    7294,
+    7337,
+    7347
+  ],
+  "segments": [
+    {
+      "segment_id": 1,
+      "start_frame": 0,
+      "end_frame": 35,
+      "duration_frames": 35,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_01_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_01_jump.csv"
+    },
+    {
+      "segment_id": 2,
+      "start_frame": 35,
+      "end_frame": 489,
+      "duration_frames": 454,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_02_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_02_dance.csv"
+    },
+    {
+      "segment_id": 3,
+      "start_frame": 489,
+      "end_frame": 622,
+      "duration_frames": 133,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_03_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_03_jump.csv"
+    },
+    {
+      "segment_id": 4,
+      "start_frame": 622,
+      "end_frame": 757,
+      "duration_frames": 135,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_04_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_04_walk.csv"
+    },
+    {
+      "segment_id": 5,
+      "start_frame": 757,
+      "end_frame": 835,
+      "duration_frames": 78,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_05_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_05_dance.csv"
+    },
+    {
+      "segment_id": 6,
+      "start_frame": 835,
+      "end_frame": 1195,
+      "duration_frames": 360,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_06_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_06_dance.csv"
+    },
+    {
+      "segment_id": 7,
+      "start_frame": 1195,
+      "end_frame": 1483,
+      "duration_frames": 288,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_07_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_07_walk.csv"
+    },
+    {
+      "segment_id": 8,
+      "start_frame": 1483,
+      "end_frame": 1659,
+      "duration_frames": 176,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_08_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_08_dance.csv"
+    },
+    {
+      "segment_id": 9,
+      "start_frame": 1659,
+      "end_frame": 1737,
+      "duration_frames": 78,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_09_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_09_dance.csv"
+    },
+    {
+      "segment_id": 10,
+      "start_frame": 1737,
+      "end_frame": 1827,
+      "duration_frames": 90,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_10_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_10_walk.csv"
+    },
+    {
+      "segment_id": 11,
+      "start_frame": 1827,
+      "end_frame": 1893,
+      "duration_frames": 66,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_11_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_11_jump.csv"
+    },
+    {
+      "segment_id": 12,
+      "start_frame": 1893,
+      "end_frame": 2307,
+      "duration_frames": 414,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_12_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_12_jump.csv"
+    },
+    {
+      "segment_id": 13,
+      "start_frame": 2307,
+      "end_frame": 2967,
+      "duration_frames": 660,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_13_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_13_jump.csv"
+    },
+    {
+      "segment_id": 14,
+      "start_frame": 2967,
+      "end_frame": 3016,
+      "duration_frames": 49,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_14_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_14_jump.csv"
+    },
+    {
+      "segment_id": 15,
+      "start_frame": 3016,
+      "end_frame": 3076,
+      "duration_frames": 60,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_15_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_15_fight.csv"
+    },
+    {
+      "segment_id": 16,
+      "start_frame": 3076,
+      "end_frame": 3118,
+      "duration_frames": 42,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_16_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_16_fight.csv"
+    },
+    {
+      "segment_id": 17,
+      "start_frame": 3118,
+      "end_frame": 3233,
+      "duration_frames": 115,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_17_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_17_walk.csv"
+    },
+    {
+      "segment_id": 18,
+      "start_frame": 3233,
+      "end_frame": 3306,
+      "duration_frames": 73,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_18_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_18_dance.csv"
+    },
+    {
+      "segment_id": 19,
+      "start_frame": 3306,
+      "end_frame": 3396,
+      "duration_frames": 90,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_19_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_19_jump.csv"
+    },
+    {
+      "segment_id": 20,
+      "start_frame": 3396,
+      "end_frame": 3454,
+      "duration_frames": 58,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_20_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_20_jump.csv"
+    },
+    {
+      "segment_id": 21,
+      "start_frame": 3454,
+      "end_frame": 3519,
+      "duration_frames": 65,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_21_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_21_walk.csv"
+    },
+    {
+      "segment_id": 22,
+      "start_frame": 3519,
+      "end_frame": 3639,
+      "duration_frames": 120,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_22_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_22_dance.csv"
+    },
+    {
+      "segment_id": 23,
+      "start_frame": 3639,
+      "end_frame": 3676,
+      "duration_frames": 37,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_23_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_23_dance.csv"
+    },
+    {
+      "segment_id": 24,
+      "start_frame": 3676,
+      "end_frame": 3764,
+      "duration_frames": 88,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_24_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_24_dance.csv"
+    },
+    {
+      "segment_id": 25,
+      "start_frame": 3764,
+      "end_frame": 3860,
+      "duration_frames": 96,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_25_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_25_dance.csv"
+    },
+    {
+      "segment_id": 26,
+      "start_frame": 3860,
+      "end_frame": 3963,
+      "duration_frames": 103,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_26_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_26_fight.csv"
+    },
+    {
+      "segment_id": 27,
+      "start_frame": 3963,
+      "end_frame": 4043,
+      "duration_frames": 80,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_27_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_27_dance.csv"
+    },
+    {
+      "segment_id": 28,
+      "start_frame": 4043,
+      "end_frame": 4132,
+      "duration_frames": 89,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_28_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_28_jump.csv"
+    },
+    {
+      "segment_id": 29,
+      "start_frame": 4132,
+      "end_frame": 4336,
+      "duration_frames": 204,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_29_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_29_jump.csv"
+    },
+    {
+      "segment_id": 30,
+      "start_frame": 4336,
+      "end_frame": 4392,
+      "duration_frames": 56,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_30_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_30_jump.csv"
+    },
+    {
+      "segment_id": 31,
+      "start_frame": 4392,
+      "end_frame": 4442,
+      "duration_frames": 50,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_31_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_31_fight.csv"
+    },
+    {
+      "segment_id": 32,
+      "start_frame": 4442,
+      "end_frame": 4559,
+      "duration_frames": 117,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_32_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_32_jump.csv"
+    },
+    {
+      "segment_id": 33,
+      "start_frame": 4559,
+      "end_frame": 4711,
+      "duration_frames": 152,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_33_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_33_jump.csv"
+    },
+    {
+      "segment_id": 34,
+      "start_frame": 4711,
+      "end_frame": 4752,
+      "duration_frames": 41,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_34_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_34_jump.csv"
+    },
+    {
+      "segment_id": 35,
+      "start_frame": 4752,
+      "end_frame": 4847,
+      "duration_frames": 95,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_35_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_35_fight.csv"
+    },
+    {
+      "segment_id": 36,
+      "start_frame": 4847,
+      "end_frame": 4891,
+      "duration_frames": 44,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_36_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_36_fight.csv"
+    },
+    {
+      "segment_id": 37,
+      "start_frame": 4891,
+      "end_frame": 4986,
+      "duration_frames": 95,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_37_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_37_dance.csv"
+    },
+    {
+      "segment_id": 38,
+      "start_frame": 4986,
+      "end_frame": 5046,
+      "duration_frames": 60,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_38_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_38_walk.csv"
+    },
+    {
+      "segment_id": 39,
+      "start_frame": 5046,
+      "end_frame": 5098,
+      "duration_frames": 52,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_39_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_39_walk.csv"
+    },
+    {
+      "segment_id": 40,
+      "start_frame": 5098,
+      "end_frame": 5167,
+      "duration_frames": 69,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_40_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_40_dance.csv"
+    },
+    {
+      "segment_id": 41,
+      "start_frame": 5167,
+      "end_frame": 5234,
+      "duration_frames": 67,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_41_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_41_dance.csv"
+    },
+    {
+      "segment_id": 42,
+      "start_frame": 5234,
+      "end_frame": 5273,
+      "duration_frames": 39,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_42_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_42_fight.csv"
+    },
+    {
+      "segment_id": 43,
+      "start_frame": 5273,
+      "end_frame": 5344,
+      "duration_frames": 71,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_43_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_43_walk.csv"
+    },
+    {
+      "segment_id": 44,
+      "start_frame": 5344,
+      "end_frame": 5520,
+      "duration_frames": 176,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_44_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_44_dance.csv"
+    },
+    {
+      "segment_id": 45,
+      "start_frame": 5520,
+      "end_frame": 5570,
+      "duration_frames": 50,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_45_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_45_dance.csv"
+    },
+    {
+      "segment_id": 46,
+      "start_frame": 5570,
+      "end_frame": 5729,
+      "duration_frames": 159,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_46_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_46_dance.csv"
+    },
+    {
+      "segment_id": 47,
+      "start_frame": 5729,
+      "end_frame": 5786,
+      "duration_frames": 57,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_47_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_47_fight.csv"
+    },
+    {
+      "segment_id": 48,
+      "start_frame": 5786,
+      "end_frame": 5907,
+      "duration_frames": 121,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_48_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_48_fight.csv"
+    },
+    {
+      "segment_id": 49,
+      "start_frame": 5907,
+      "end_frame": 6075,
+      "duration_frames": 168,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_49_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_49_fight.csv"
+    },
+    {
+      "segment_id": 50,
+      "start_frame": 6075,
+      "end_frame": 6323,
+      "duration_frames": 248,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_50_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_50_walk.csv"
+    },
+    {
+      "segment_id": 51,
+      "start_frame": 6323,
+      "end_frame": 6595,
+      "duration_frames": 272,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_51_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_51_jump.csv"
+    },
+    {
+      "segment_id": 52,
+      "start_frame": 6595,
+      "end_frame": 6665,
+      "duration_frames": 70,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_52_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_52_jump.csv"
+    },
+    {
+      "segment_id": 53,
+      "start_frame": 6665,
+      "end_frame": 6702,
+      "duration_frames": 37,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_53_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_53_jump.csv"
+    },
+    {
+      "segment_id": 54,
+      "start_frame": 6702,
+      "end_frame": 6738,
+      "duration_frames": 36,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_54_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_54_jump.csv"
+    },
+    {
+      "segment_id": 55,
+      "start_frame": 6738,
+      "end_frame": 6795,
+      "duration_frames": 57,
+      "motion_type": "jump",
+      "filename": "fight1_subject2_segment_55_jump.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_55_jump.csv"
+    },
+    {
+      "segment_id": 56,
+      "start_frame": 6795,
+      "end_frame": 7112,
+      "duration_frames": 317,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_56_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_56_dance.csv"
+    },
+    {
+      "segment_id": 57,
+      "start_frame": 7112,
+      "end_frame": 7195,
+      "duration_frames": 83,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_57_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_57_dance.csv"
+    },
+    {
+      "segment_id": 58,
+      "start_frame": 7195,
+      "end_frame": 7227,
+      "duration_frames": 32,
+      "motion_type": "walk",
+      "filename": "fight1_subject2_segment_58_walk.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_58_walk.csv"
+    },
+    {
+      "segment_id": 59,
+      "start_frame": 7227,
+      "end_frame": 7294,
+      "duration_frames": 67,
+      "motion_type": "dance",
+      "filename": "fight1_subject2_segment_59_dance.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_59_dance.csv"
+    },
+    {
+      "segment_id": 60,
+      "start_frame": 7294,
+      "end_frame": 7337,
+      "duration_frames": 43,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_60_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_60_fight.csv"
+    },
+    {
+      "segment_id": 61,
+      "start_frame": 7337,
+      "end_frame": 7347,
+      "duration_frames": 10,
+      "motion_type": "fight",
+      "filename": "fight1_subject2_segment_61_fight.csv",
+      "path": "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/fight1_subject2_segment_61_fight.csv"
+    }
+  ]
+}

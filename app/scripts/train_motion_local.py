@@ -110,7 +110,12 @@ def train_with_local_motion(
     max_iterations: int,
     save_interval: int,
     learning_rate: float,
-    device: str = "cuda:0"
+    device: str = "cuda:0",
+    record_video: bool = False,
+    video_interval: int = 2000,
+    resume: bool = False,
+    load_run: str = None,
+    load_checkpoint: str = None
 ):
     """Train motion imitation with local NPZ file by patching WandB."""
     
@@ -161,7 +166,21 @@ def train_with_local_motion(
             "--agent.run-name", motion_name,  # Add motion name to checkpoint folder
             "--device", device,
         ]
-        
+
+        # Add resume arguments if enabled
+        if resume and load_run and load_checkpoint:
+            sys.argv.extend([
+                "--agent.resume", "True",
+                "--agent.load-run", load_run,
+                "--agent.load-checkpoint", load_checkpoint
+            ])
+
+        # Add video recording if enabled
+        if record_video:
+            sys.argv.extend([
+                "--env.video-interval", str(video_interval)
+            ])
+
         # Run training
         train_main()
         return 0
@@ -188,9 +207,14 @@ if __name__ == "__main__":
     parser.add_argument("--save-interval", type=int, default=500)
     parser.add_argument("--learning-rate", type=float, default=5e-4)
     parser.add_argument("--device", default="cuda:0")
-    
+    parser.add_argument("--video", action="store_true", help="Record training videos")
+    parser.add_argument("--video-interval", type=int, default=2000, help="Record video every N iterations")
+    parser.add_argument("--resume", default="False", help="Resume from checkpoint")
+    parser.add_argument("--load-run", help="Run folder to load from")
+    parser.add_argument("--load-checkpoint", help="Checkpoint file to load")
+
     args = parser.parse_args()
-    
+
     train_with_local_motion(
         args.task,
         args.motion_file,
@@ -198,6 +222,11 @@ if __name__ == "__main__":
         args.max_iterations,
         args.save_interval,
         args.learning_rate,
-        args.device
+        args.device,
+        args.video,
+        args.video_interval,
+        args.resume == "True",
+        args.load_run,
+        args.load_checkpoint
     )
 

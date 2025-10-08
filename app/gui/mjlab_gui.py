@@ -104,13 +104,18 @@ class ProcessManager:
   """Manages subprocess execution with live output streaming."""
   
   def __init__(self):
-    self.process: Optional[subprocess.Popen] = None
+    self.process = None  # type: Optional[subprocess.Popen]
     self.output_queue = queue.Queue()
     self.stop_event = threading.Event()
     self.all_output = []
   
-  def run_command(self, cmd: list[str], env: dict = None):
-    """Run command and stream output."""
+  def run_command(self, cmd, env=None):
+    """Run command and stream output.
+
+    Args:
+      cmd (List[str]): Command to run
+      env (Dict): Environment variables
+    """
     self.stop_event.clear()
     self.all_output = []
     
@@ -140,7 +145,7 @@ class ProcessManager:
     threading.Thread(target=stream_output, daemon=True).start()
     return self.process
   
-  def get_output(self) -> str:
+  def get_output(self):
     """Get all queued output."""
     lines = []
     while not self.output_queue.empty():
@@ -150,7 +155,7 @@ class ProcessManager:
         break
     return ''.join(lines)
   
-  def get_all_output(self) -> str:
+  def get_all_output(self):
     """Get complete output history."""
     return ''.join(self.all_output)
   
@@ -164,7 +169,7 @@ class ProcessManager:
       except subprocess.TimeoutExpired:
         self.process.kill()
   
-  def is_running(self) -> bool:
+  def is_running(self):
     """Check if process is still running."""
     return self.process is not None and self.process.poll() is None
 
@@ -174,6 +179,9 @@ viewer = ProcessManager()
 motion_processor = ProcessManager()
 sim2sim_manager = ProcessManager()
 sim2real_manager = ProcessManager()
+
+# RoboJuDo integration
+robojudo_runner = None
 
 def list_recent_checkpoints():
   """List recent training checkpoints with metadata."""
@@ -223,7 +231,7 @@ def format_checkpoint_list():
     for c in checkpoints
   ]
 
-def get_checkpoint_path(display_name) -> str:
+def get_checkpoint_path(display_name):
   """Extract actual path from display name."""
   # Handle None or empty
   if not display_name:
@@ -269,7 +277,7 @@ def start_velocity_training(task, num_envs, max_iterations, save_interval, learn
         # Extract run folder from checkpoint path
         run_folder = Path(checkpoint_path).parent.name
         cmd.extend([
-          "--agent.resume",
+          "--agent.resume", "True",
           "--agent.load-run", run_folder,
           "--agent.load-checkpoint", Path(checkpoint_path).name
         ])
@@ -277,7 +285,7 @@ def start_velocity_training(task, num_envs, max_iterations, save_interval, learn
     # Add video recording if enabled
     if record_video:
       cmd.extend([
-        "--video", "True",
+        "--video",
         "--video-interval", str(int(video_interval))
       ])
     
@@ -905,6 +913,462 @@ def create_simple_motion_plot(robot_type, motion_display_name):
   except Exception as e:
     return f"<div style='width: 100%; height: 400px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;'>❌ Error loading motion data: {str(e)}</div>"
 
+def crop_motion_csv(robot_type, motion_display_name, custom_csv, crop_start, crop_end,
+                    add_start_transition, add_end_transition, transition_frames):
+  """Crop motion CSV and optionally add standing pose transitions."""
+  import numpy as np
+  from datetime import datetime
+
+  # Get the CSV file
+  if custom_csv:
+    csv_file = custom_csv
+    base_name = Path(custom_csv).stem
+  else:
+    if not motion_display_name:
+      return "❌ Please select a motion from the dataset or upload a CSV", gr.update(visible=False)
+
+    csv_file = get_motion_file_path(robot_type, motion_display_name)
+    if not csv_file:
+      return "❌ Motion file not found", gr.update(visible=False)
+    base_name = motion_display_name.split(" | ")[1]
+
+  # Validate crop parameters
+  if crop_start is None or crop_end is None:
+    return "❌ Please specify both crop start and end frames", gr.update(visible=False)
+
+  crop_start = int(crop_start)
+  crop_end = int(crop_end)
+
+  if crop_start < 0 or crop_end <= crop_start:
+    return "❌ Invalid crop range. End must be greater than start, and both must be >= 0", gr.update(visible=False)
+
+  try:
+    # Read the CSV file
+    data = np.loadtxt(csv_file, delimiter=',')
+    total_frames = len(data)
+
+    # Validate crop range
+    if crop_end > total_frames:
+      return f"❌ Crop end ({crop_end}) exceeds total frames ({total_frames})", gr.update(visible=False)
+
+    # Crop the motion
+    cropped_data = data[crop_start:crop_end]
+    cropped_frames = len(cropped_data)
+
+    final_data = cropped_data
+    transition_info = []
+
+    # Add start transition if requested
+    if add_start_transition and transition_frames > 0:
+      start_transition = []
+      first_frame = cropped_data[0]
+
+      # Create normalized start pose: keep base position/orientation, zero out joints with arms down
+      start_neutral = first_frame.copy()
+      start_neutral[7:] = 0.0  # Zero all joint angles
+      start_neutral[23] = 1.47   # Left shoulder roll (arm down)
+      start_neutral[30] = -1.47  # Right shoulder roll (arm down)
+
+      for i in range(int(transition_frames)):
+        alpha = (i + 1) / transition_frames  # 0 to 1
+        interpolated = (1 - alpha) * start_neutral + alpha * first_frame
+        start_transition.append(interpolated)
+      final_data = np.vstack([np.array(start_transition), final_data])
+      transition_info.append(f"Added {int(transition_frames)} frames neutral→motion transition")
+
+    # Add end transition if requested
+    if add_end_transition and transition_frames > 0:
+      end_transition = []
+      last_frame = cropped_data[-1]
+
+      # Create normalized end pose: keep base position/orientation, zero out joints with arms down
+      end_neutral = last_frame.copy()
+      end_neutral[7:] = 0.0  # Zero all joint angles
+      end_neutral[23] = 1.47   # Left shoulder roll (arm down)
+      end_neutral[30] = -1.47  # Right shoulder roll (arm down)
+
+      for i in range(int(transition_frames)):
+        alpha = (i + 1) / transition_frames  # 0 to 1
+        interpolated = (1 - alpha) * last_frame + alpha * end_neutral
+        end_transition.append(interpolated)
+      final_data = np.vstack([final_data, np.array(end_transition)])
+      transition_info.append(f"Added {int(transition_frames)} frames motion→neutral transition")
+
+    # Create output filename
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_dir = Path("app/datasets/segmented_motions")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    output_file = output_dir / f"{base_name}_crop_{crop_start}_{crop_end}_{timestamp}.csv"
+
+    # Save the cropped motion
+    np.savetxt(output_file, final_data, delimiter=',', fmt='%.6f')
+
+    # Build output message
+    result = f"""✂️ Motion Cropped Successfully!
+
+Source: {Path(csv_file).name}
+Original frames: {total_frames}
+Cropped range: {crop_start} → {crop_end} ({cropped_frames} frames)
+{chr(10).join(transition_info) if transition_info else 'No transitions added'}
+Final frames: {len(final_data)}
+
+Saved to: {output_file}
+
+You can now upload this CSV in "Upload Custom Motion CSV" to process it."""
+
+    return result, gr.update(visible=True)
+
+  except Exception as e:
+    return f"❌ Error cropping motion: {str(e)}", gr.update(visible=False)
+
+# Global viser server for motion preview
+motion_preview_server = None
+motion_preview_thread = None
+
+def visualize_motion_with_viser(robot_type, motion_display_name, custom_csv, frame_slider):
+  """Visualize motion data using Viser with playback controls."""
+  global motion_preview_server, motion_preview_thread
+  import numpy as np
+  import viser
+  import viser.transforms as vtf
+  import mujoco
+  from mujoco import mj_id2name, mjtGeom, mjtObj
+  import trimesh
+  from mjlab.viewer.viser_conversions import mujoco_mesh_to_trimesh
+
+  # Get CSV file
+  if custom_csv:
+    csv_file = custom_csv
+  else:
+    if not motion_display_name:
+      return "❌ Please select a motion or upload a CSV", gr.update(visible=False), None
+    csv_file = get_motion_file_path(robot_type, motion_display_name)
+    if not csv_file:
+      return "❌ Motion file not found", gr.update(visible=False), None
+
+  try:
+    # Load motion data
+    data = np.loadtxt(csv_file, delimiter=',')
+    total_frames = len(data)
+
+    # Get robot model path
+    if robot_type == "g1":
+      model_path = "src/mjlab/asset_zoo/robots/unitree_g1/xmls/g1.xml"
+    elif robot_type == "go1":
+      model_path = "src/mjlab/asset_zoo/robots/unitree_go1/xmls/go1.xml"
+    else:
+      return f"❌ Unknown robot type: {robot_type}", gr.update(visible=False), None
+
+    if not Path(model_path).exists():
+      return f"❌ Robot model not found: {model_path}", gr.update(visible=False), None
+
+    # Load MuJoCo model
+    mj_model = mujoco.MjModel.from_xml_path(model_path)
+    mj_data = mujoco.MjData(mj_model)
+
+    # Stop any existing playback thread first
+    playback_stop_event.set()
+    if playback_thread and playback_thread.is_alive():
+      playback_thread.join(timeout=1.0)
+
+    # Start/restart Viser server
+    if motion_preview_server is not None:
+      try:
+        motion_preview_server.stop()
+        time.sleep(0.5)  # Give it time to clean up
+      except:
+        pass
+
+    motion_preview_server = viser.ViserServer(port=8081, label="Motion Preview")
+
+    # Configure lighting
+    motion_preview_server.scene.configure_environment_map(environment_intensity=0.8)
+
+    # Add ground plane
+    motion_preview_server.scene.add_grid(
+      "/ground",
+      width=20.0,
+      height=20.0,
+      infinite_grid=True,
+      fade_distance=10.0,
+      shadow_opacity=0.2,
+    )
+
+    # Create visual handles for each geom (not grouped by body for simplicity)
+    geom_handles = {}
+
+    for geom_id in range(mj_model.ngeom):
+      body_id = mj_model.geom_bodyid[geom_id]
+
+      # Skip world body (fixed geometry)
+      if mj_model.body_dofnum[body_id] == 0 and mj_model.body_parentid[body_id] == 0:
+        continue
+
+      # Skip collision-only geoms (we want visual geoms)
+      is_collision = mj_model.geom_contype[geom_id] != 0 or mj_model.geom_conaffinity[geom_id] != 0
+      if is_collision:
+        continue
+
+      geom_type = mj_model.geom_type[geom_id]
+      geom_size = mj_model.geom_size[geom_id]
+      geom_name = mj_id2name(mj_model, mjtObj.mjOBJ_GEOM, geom_id) or f"geom_{geom_id}"
+
+      # Create mesh based on geom type
+      mesh = None
+
+      if geom_type == mjtGeom.mjGEOM_SPHERE:
+        mesh = trimesh.creation.icosphere(radius=geom_size[0])
+      elif geom_type == mjtGeom.mjGEOM_CAPSULE:
+        # Capsule = cylinder + 2 hemispheres
+        mesh = trimesh.creation.capsule(height=geom_size[1]*2, radius=geom_size[0])
+      elif geom_type == mjtGeom.mjGEOM_CYLINDER:
+        mesh = trimesh.creation.cylinder(radius=geom_size[0], height=geom_size[1]*2)
+      elif geom_type == mjtGeom.mjGEOM_BOX:
+        mesh = trimesh.creation.box(extents=geom_size*2)
+      elif geom_type == mjtGeom.mjGEOM_MESH:
+        try:
+          mesh = mujoco_mesh_to_trimesh(mj_model, geom_id)
+        except:
+          pass  # Skip if mesh conversion fails
+
+      if mesh is not None:
+        # Get color from MuJoCo geom
+        rgba = mj_model.geom_rgba[geom_id]
+        mesh.visual = trimesh.visual.ColorVisuals(mesh, vertex_colors=rgba)
+
+        handle = motion_preview_server.scene.add_mesh_trimesh(
+          f"/robot/{geom_name}",
+          mesh,
+          cast_shadow=True,
+          receive_shadow=0.2,
+        )
+        geom_handles[geom_id] = handle
+
+    # Function to update visualization for a specific frame
+    def update_frame(frame_idx):
+      """Update visualization to show specific frame."""
+      frame_idx = int(frame_idx) if frame_idx is not None else 0
+      frame_idx = max(0, min(frame_idx, total_frames - 1))
+
+      # Set joint positions from CSV data
+      qpos_csv = data[frame_idx].copy()
+
+      # CSV format: x, y, z, qx, qy, qz, qw, joint1, joint2, ...
+      # MuJoCo qpos for freejoint: x, y, z, qw, qx, qy, qz, joint1, joint2, ...
+      # Need to reorder quaternion from XYZW to WXYZ
+
+      # Position (x, y, z) - columns 0-2
+      mj_data.qpos[0:3] = qpos_csv[0:3]
+
+      # Quaternion - reorder from [qx, qy, qz, qw] to [qw, qx, qy, qz]
+      mj_data.qpos[3] = qpos_csv[6]  # qw
+      mj_data.qpos[4] = qpos_csv[3]  # qx
+      mj_data.qpos[5] = qpos_csv[4]  # qy
+      mj_data.qpos[6] = qpos_csv[5]  # qz
+
+      # Joint angles - columns 7 onwards
+      num_joints = min(len(qpos_csv) - 7, len(mj_data.qpos) - 7)
+      if num_joints > 0:
+        mj_data.qpos[7:7+num_joints] = qpos_csv[7:7+num_joints]
+
+      # Forward kinematics
+      mujoco.mj_forward(mj_model, mj_data)
+
+      # Update geom positions and orientations
+      for geom_id, handle in geom_handles.items():
+        # Get geom pose in world frame
+        pos = mj_data.geom_xpos[geom_id]
+        mat = mj_data.geom_xmat[geom_id].reshape(3, 3)
+
+        # Convert rotation matrix to quaternion (w, x, y, z)
+        from scipy.spatial.transform import Rotation
+        quat = Rotation.from_matrix(mat).as_quat()  # Returns [x, y, z, w]
+        quat_wxyz = np.array([quat[3], quat[0], quat[1], quat[2]])  # Convert to [w, x, y, z]
+
+        handle.position = tuple(pos)
+        handle.wxyz = tuple(quat_wxyz)
+
+    # Set initial pose
+    update_frame(0)
+
+    # Store update function and data for later use
+    motion_preview_server._update_frame = update_frame
+    motion_preview_server._total_frames = total_frames
+    motion_preview_server._motion_data = data
+    motion_preview_server._mj_data = mj_data
+    motion_preview_server._mj_model = mj_model
+    motion_preview_server._geom_handles = geom_handles
+    motion_preview_server._lock_orientation = True  # Default to locked
+
+    info = f"""✅ Motion loaded successfully!
+
+📊 Total frames: {total_frames}
+🤖 Robot: {robot_type.upper()}
+📁 File: {Path(csv_file).name}
+🌐 Viser server: http://localhost:8081
+
+Use the slider below to scrub through frames."""
+
+    return info, gr.update(maximum=total_frames-1, value=0, visible=True), "http://localhost:8081"
+
+  except Exception as e:
+    import traceback
+    return f"❌ Error loading motion: {str(e)}\n\n{traceback.format_exc()}", gr.update(visible=False), None
+
+def update_visualization_frame(frame_idx):
+  """Update the visualization to show a specific frame."""
+  global motion_preview_server
+
+  if motion_preview_server is None:
+    return "No motion loaded"
+
+  if not hasattr(motion_preview_server, '_update_frame'):
+    return "No motion loaded"
+
+  try:
+    motion_preview_server._update_frame(frame_idx)
+    total_frames = motion_preview_server._total_frames
+    return f"Frame {int(frame_idx)} / {total_frames - 1}"
+  except Exception as e:
+    return f"Error updating frame: {str(e)}"
+
+# Playback state
+playback_thread = None
+playback_stop_event = threading.Event()
+
+def play_motion(current_frame, speed, smooth_loop=False):
+  """Start playing the motion from current frame."""
+  global motion_preview_server, playback_thread, playback_stop_event
+
+  if motion_preview_server is None or not hasattr(motion_preview_server, '_total_frames'):
+    return current_frame, "⏸️ Pause", "No motion loaded"
+
+  # Stop any existing playback
+  playback_stop_event.set()
+  if playback_thread and playback_thread.is_alive():
+    playback_thread.join(timeout=0.5)
+
+  playback_stop_event.clear()
+
+  total_frames = motion_preview_server._total_frames
+  frame = int(current_frame) if current_frame else 0
+
+  def playback_loop():
+    nonlocal frame
+    base_fps = 30  # Assume 30 FPS base
+    delay = 1.0 / (base_fps * speed)
+
+    import numpy as np
+
+    # Number of frames for smooth transition
+    blend_frames = min(10, total_frames // 4) if smooth_loop else 0
+
+    while not playback_stop_event.is_set():
+      if smooth_loop and frame >= total_frames - 1:
+        # Smoothly interpolate from last frame to first frame
+        motion_data = motion_preview_server._motion_data
+
+        for i in range(blend_frames):
+          if playback_stop_event.is_set():
+            break
+
+          # Linear interpolation weight
+          alpha = i / blend_frames
+
+          # Interpolate between last frame and first frame
+          last_frame = motion_data[-1]
+          first_frame = motion_data[0]
+
+          # For positions and joint angles, linear interpolation works
+          interpolated = (1 - alpha) * last_frame + alpha * first_frame
+
+          # Handle quaternion interpolation specially (columns 3-6)
+          # For simplicity, we'll use linear interpolation and normalize
+          # (SLERP would be better but more complex)
+          quat_start = last_frame[3:7]  # qx, qy, qz, qw
+          quat_end = first_frame[3:7]
+          quat_interp = (1 - alpha) * quat_start + alpha * quat_end
+          quat_interp = quat_interp / np.linalg.norm(quat_interp)
+          interpolated[3:7] = quat_interp
+
+          # Update visualization with interpolated frame
+          mj_data = motion_preview_server._mj_data
+          mj_model = motion_preview_server._mj_model
+
+          # Set qpos from interpolated data
+          mj_data.qpos[0:3] = interpolated[0:3]  # position
+          mj_data.qpos[3] = interpolated[6]  # qw
+          mj_data.qpos[4] = interpolated[3]  # qx
+          mj_data.qpos[5] = interpolated[4]  # qy
+          mj_data.qpos[6] = interpolated[5]  # qz
+
+          num_joints = min(len(interpolated) - 7, len(mj_data.qpos) - 7)
+          if num_joints > 0:
+            mj_data.qpos[7:7+num_joints] = interpolated[7:7+num_joints]
+
+          import mujoco
+          mujoco.mj_forward(mj_model, mj_data)
+
+          # Update geom positions
+          try:
+            for geom_id, handle in motion_preview_server._geom_handles.items():
+              pos = mj_data.geom_xpos[geom_id]
+              mat = mj_data.geom_xmat[geom_id].reshape(3, 3)
+
+              from scipy.spatial.transform import Rotation
+              quat = Rotation.from_matrix(mat).as_quat()
+              quat_wxyz = np.array([quat[3], quat[0], quat[1], quat[2]])
+
+              handle.position = tuple(pos)
+              handle.wxyz = tuple(quat_wxyz)
+          except (RuntimeError, AttributeError):
+            # Server was closed, stop playback
+            break
+
+          time.sleep(delay)
+
+        frame = 0
+      else:
+        frame = (frame + 1) % total_frames
+        try:
+          motion_preview_server._update_frame(frame)
+        except (RuntimeError, AttributeError):
+          # Server was closed, stop playback
+          break
+        time.sleep(delay)
+
+  playback_thread = threading.Thread(target=playback_loop, daemon=True)
+  playback_thread.start()
+
+  loop_msg = " (smooth loop)" if smooth_loop else ""
+  return frame, "⏸️ Pause", f"Playing at {speed}x speed{loop_msg}"
+
+def pause_motion(current_frame):
+  """Pause playback."""
+  global playback_stop_event
+  playback_stop_event.set()
+  return current_frame, "▶️ Play", f"Paused at frame {int(current_frame)}"
+
+def stop_motion():
+  """Stop playback and return to frame 0."""
+  global playback_stop_event, motion_preview_server
+  playback_stop_event.set()
+
+  if motion_preview_server and hasattr(motion_preview_server, '_update_frame'):
+    motion_preview_server._update_frame(0)
+
+  return 0, "▶️ Play", "Stopped"
+
+def toggle_play_pause(is_playing, current_frame, speed, smooth_loop=False):
+  """Toggle between play and pause."""
+  if is_playing:
+    frame, button_text, info = pause_motion(current_frame)
+    return False, frame, button_text, info
+  else:
+    frame, button_text, info = play_motion(current_frame, speed, smooth_loop)
+    return True, frame, button_text, info
+
 def start_motion_processing(robot_type, motion_display_name, custom_csv, motion_name, input_fps, output_fps, render_motion, line_start, line_end, device):
   """Process motion CSV file for imitation training."""
   
@@ -994,45 +1458,34 @@ def start_motion_training(task, npz_file, num_envs, max_iterations, save_interva
   try:
     motion_name = npz_path.parent.name
     
-    # If resuming, use core train.py directly with resume flags
+    # Build command (always use train_motion_local.py wrapper to avoid WandB)
+    cmd = [
+      "uv", "run", "python", "app/scripts/train_motion_local.py",
+      "--task", task,
+      "--motion-file", str(npz_path.absolute()),
+      "--num-envs", str(int(num_envs)),
+      "--max-iterations", str(int(max_iterations)),
+      "--save-interval", str(int(save_interval)),
+      "--learning-rate", str(learning_rate),
+      "--device", device,
+    ]
+
+    # Add resume arguments if resuming
     if resume and resume_checkpoint:
       checkpoint_path = get_checkpoint_path(resume_checkpoint)
       if checkpoint_path and Path(checkpoint_path).exists():
         run_folder = Path(checkpoint_path).parent.name
-        
-        cmd = [
-          "uv", "run", "train",
-          task,
-          "--registry-name", "local/motion",
-          "--env.commands.motion.motion-file", str(npz_path.absolute()),
-          "--env.scene.num-envs", str(int(num_envs)),
-          "--agent.max-iterations", str(int(max_iterations)),
-          "--agent.save-interval", str(int(save_interval)),
-          "--agent.algorithm.learning-rate", str(learning_rate),
-          "--agent.logger", "tensorboard",
-          "--agent.resume",
-          "--agent.load-run", run_folder,
-          "--agent.load-checkpoint", Path(checkpoint_path).name,
-          "--device", device,
-        ]
+        cmd.extend([
+          "--resume", "True",
+          "--load-run", run_folder,
+          "--load-checkpoint", Path(checkpoint_path).name,
+        ])
       else:
         return f"❌ Resume checkpoint not found: {checkpoint_path}"
-    else:
-      # Normal training (not resuming)
-      cmd = [
-        "uv", "run", "python", "app/scripts/train_motion_local.py",
-        "--task", task,
-        "--motion-file", str(npz_path.absolute()),
-        "--num-envs", str(int(num_envs)),
-        "--max-iterations", str(int(max_iterations)),
-        "--save-interval", str(int(save_interval)),
-        "--learning-rate", str(learning_rate),
-        "--device", device,
-      ]
-    
-    # Add video recording if enabled
-    if record_video:
-      cmd.extend(["--video", "True", "--video-interval", str(int(video_interval))])
+
+      # Add video recording if enabled
+      if record_video:
+        cmd.extend(["--video", "--video-interval", str(int(video_interval))])
     
     env = {"MUJOCO_GL": "egl"}
     trainer.run_command(cmd, env)
@@ -1222,10 +1675,14 @@ def parse_motion_processing_metrics(log_text):
   if "MoviePy - video ready" in log_text:
     metrics['status'] = "✅ Video Ready"
     metrics['progress_value'] = 1.0
-  if "Motion processing completed" in log_text or (motion_processor.process and motion_processor.process.returncode == 0):
+
+  # Detect completion - handle both clean exits and caught exceptions
+  process_finished = motion_processor.process and motion_processor.process.poll() is not None
+  files_created = "Copied NPZ to" in log_text or "Motion processing completed" in log_text
+  if files_created and process_finished:
     metrics['status'] = "✅ Completed"
     metrics['progress_value'] = 1.0
-  
+
   return metrics
 
 def get_motion_processing_output():
@@ -1271,28 +1728,30 @@ def get_motion_processing_metrics():
   """Get parsed motion processing metrics for display."""
   import re
   import shutil
-  
+
   log_text = get_motion_processing_output()
   metrics = parse_motion_processing_metrics(log_text)
-  
+
   video_path = None
   video_visible = False
-  
-  # Check if processing completed
-  completed = ("Saving to /tmp/motion.npz" in log_text and 
-               motion_processor.process and motion_processor.process.poll() is not None)
-  
+
+  # Check if processing completed - accept both success and caught exceptions
+  # (process_motion_local.py catches exceptions but still creates files)
+  process_finished = motion_processor.process and motion_processor.process.poll() is not None
+  npz_created = "Copied NPZ to" in log_text or "Saving to /tmp/motion.npz" in log_text
+  completed = process_finished and npz_created
+
   if completed and hasattr(motion_processor, 'current_run_folder'):
     run_folder = Path(motion_processor.current_run_folder)
-    
+
     # Copy NPZ
     npz_source = Path("/tmp/motion.npz")
     if npz_source.exists():
       npz_dest = run_folder / "motion.npz"
       if not npz_dest.exists():
         shutil.copy2(npz_source, npz_dest)
-    
-    # Copy video
+
+    # Copy video - check both root directory and run folder
     video_source = Path("motion.mp4")
     if video_source.exists():
       video_dest = run_folder / "motion.mp4"
@@ -1300,12 +1759,17 @@ def get_motion_processing_metrics():
         shutil.copy2(video_source, video_dest)
       video_path = str(video_dest.absolute())
       video_visible = True
-    
-    # Save log
+    else:
+      # Check if video was already copied to run folder by process_motion_local.py
+      video_dest = run_folder / "motion.mp4"
+      if video_dest.exists():
+        video_path = str(video_dest.absolute())
+        video_visible = True
+
+    # Save log - always save when processing finishes
     log_file = run_folder / "processing.log"
-    if not log_file.exists():
-      with open(log_file, 'w') as f:
-        f.write(log_text)
+    with open(log_file, 'w') as f:
+      f.write(log_text)
   
   # Create progress bar update
   progress_value = metrics.get('progress_value', 0.0)
@@ -1429,6 +1893,223 @@ def stop_visualization():
   viewer.stop()
   stopped_html = '<div style="width: 100%; height: 600px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">🛑 Visualization stopped<br/><br/>Click "Start Visualization" to restart</div>'
   return stopped_html, "🛑 Visualization stopped"
+
+# ZED Motion Capture functions
+capture_manager = ProcessManager()
+
+def check_zed_sdk_installed():
+  """Check if ZED SDK and pyzed are installed."""
+  try:
+    import pyzed.sl as sl
+    return True, "✅ ZED SDK installed and ready"
+  except ImportError:
+    return False, "❌ ZED SDK not installed. Install from: https://www.stereolabs.com/developers/release/"
+
+def start_zed_capture(output_name, duration, fps, resolution):
+  """Start ZED motion capture."""
+  from datetime import datetime
+
+  # Check ZED SDK
+  sdk_installed, message = check_zed_sdk_installed()
+  if not sdk_installed:
+    return f"""{message}
+
+Installation Instructions:
+1. Download ZED SDK 5.0 from https://www.stereolabs.com/developers/release/
+2. Install ZED SDK for Linux
+3. Install Python bindings: python3 -m pip install pyzed
+
+After installation, restart the GUI and try again.
+"""
+
+  # Create timestamped output folder
+  timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+  output_folder = f"app/datasets/processed/{output_name}_{timestamp}"
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/capture_zed_motion.py",
+    "--output", output_name,
+    "--duration", str(duration),
+    "--fps", str(fps),
+    "--resolution", resolution
+  ]
+
+  capture_manager.run_command(cmd)
+  capture_manager.current_output_folder = output_folder
+
+  return f"""🎥 ZED Motion Capture Started
+
+Output: {output_folder}
+Duration: {duration}s
+FPS: {fps}
+Resolution: {resolution}
+
+📹 Stand in front of the camera and perform your motion!
+
+The camera will track your body and convert it to robot joint angles.
+Check the log below for real-time progress.
+
+Press "Stop Capture" to end early.
+"""
+
+def stop_zed_capture():
+  """Stop ZED capture."""
+  capture_manager.stop()
+  return "🛑 Capture stopped"
+
+def get_zed_capture_output():
+  """Get ZED capture output."""
+  return capture_manager.get_output()
+
+# ============================================================================
+# Checkpoint Comparison Functions
+# ============================================================================
+
+def run_checkpoint_comparison(cp1, cp2, cp3=None, cp4=None):
+  """Run checkpoint comparison and format results for GUI display."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from compare_checkpoints import compare_checkpoints, format_comparison_table
+
+  # Filter out None/empty checkpoints
+  checkpoint_paths = []
+  for cp in [cp1, cp2, cp3, cp4]:
+    if cp and cp.strip():
+      actual_path = get_checkpoint_path(cp)
+      if actual_path:
+        checkpoint_paths.append(Path(actual_path))
+
+  if len(checkpoint_paths) < 2:
+    return "⚠️ Please select at least 2 checkpoints to compare", ""
+
+  # Run comparison
+  comparison = compare_checkpoints(checkpoint_paths)
+
+  # Format table
+  table = format_comparison_table(comparison)
+
+  # Format winner
+  winner = comparison.get('best_checkpoint')
+  if winner:
+    winner_text = f"""
+## 🏆 Winner: {winner['name']}
+
+- **Final Reward:** {winner.get('final_reward', 0.0):.2f}
+- **Max Reward:** {winner.get('max_reward', 0.0):.2f}
+- **Iterations:** {winner.get('total_iterations', 0):,}
+- **Task:** {winner['task_type']}
+
+**Recommendation:** Deploy this checkpoint for best performance!
+"""
+  else:
+    winner_text = "No winner determined"
+
+  return table, winner_text
+
+# ============================================================================
+# Motion Library Functions
+# ============================================================================
+
+def refresh_motion_library(search="", tag_filter="All", starred_only=False):
+  """Refresh motion library display."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from motion_library import search_motions, get_library_stats, format_library_table
+
+  # Get stats
+  stats = get_library_stats()
+  stats_md = f"""
+### 📊 Library Statistics
+
+- **Total Motions:** {stats['total_motions']}
+- **Total Size:** {stats['total_size_mb']:.1f} MB
+- **With Video:** {stats['with_video']}
+- **Starred:** {stats['starred']}
+- **Total Duration:** {stats['total_duration']/60:.1f} minutes
+"""
+
+  # Search motions
+  tag = None if tag_filter == "All" else tag_filter
+  motions = search_motions(search, tag_filter=tag, starred_only=starred_only)
+
+  # Format table
+  table = format_library_table(motions)
+
+  # Get motion names for dropdown
+  motion_names = [m['name'] for m in motions]
+
+  return stats_md, table, gr.update(choices=motion_names)
+
+def tag_selected_motion(motion_name, tags):
+  """Tag a motion."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from motion_library import tag_motion as tag_motion_func
+
+  if not motion_name:
+    return "⚠️ Please select a motion first"
+
+  if not tags:
+    return "⚠️ Please select at least one tag"
+
+  tag_motion_func(motion_name, tags)
+  return f"✅ Tagged '{motion_name}' with {len(tags)} tag(s)"
+
+def star_selected_motion(motion_name):
+  """Star a motion."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from motion_library import star_motion
+
+  if not motion_name:
+    return "⚠️ Please select a motion first"
+
+  star_motion(motion_name, True)
+  return f"⭐ Starred '{motion_name}'"
+
+def delete_selected_motion(motion_name):
+  """Delete a motion."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from motion_library import delete_motion
+
+  if not motion_name:
+    return "⚠️ Please select a motion first"
+
+  if delete_motion(motion_name):
+    return f"🗑️ Deleted '{motion_name}'"
+  return f"❌ Failed to delete '{motion_name}'"
+
+def save_motion_notes(motion_name, notes):
+  """Save notes for a motion."""
+  import sys
+  scripts_dir = Path(__file__).parent.parent / "scripts"
+  if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
+  from motion_library import add_notes
+
+  if not motion_name:
+    return "⚠️ Please select a motion first"
+
+  add_notes(motion_name, notes)
+  return f"💾 Saved notes for '{motion_name}'"
 
 def detect_task_from_checkpoint(checkpoint_path):
   """Detect task type from checkpoint path."""
@@ -1555,14 +2236,20 @@ def check_robot_prerequisites_ssh(robot_ip, robot_user="unitree"):
   except Exception as e:
     return False, f"❌ Robot check failed: {str(e)}"
 
-def start_sim2sim(checkpoint_path, robot_type, start_step, ext_pos_corr):
-  """Start sim2sim testing with motion_tracking_controller."""
+def start_sim2sim(mode, checkpoint_path, robot_type, start_step, ext_pos_corr):
+  """Start sim2sim testing - either RoboJuDo or Motion Tracking mode."""
   try:
+    # Route to appropriate handler based on mode
+    if mode == "RoboJuDo Virtual Controller":
+      return start_robojudo_sim(robot_type, policy_path=checkpoint_path)
+
+    # Motion Tracking (ROS2) mode
     if not checkpoint_path or checkpoint_path == "No checkpoints found":
       return "❌ Please select a valid checkpoint", "No checkpoint selected"
 
     # Stop any existing sim2sim process gracefully
     sim2sim_manager.stop()
+    stop_robojudo_sim()  # Also stop RoboJuDo if it's running
 
     # Wait a moment for ROS 2 processes to fully shut down
     import time
@@ -1717,17 +2404,29 @@ Use joystick for teleop control if needed.
 
 def stop_sim2sim():
   """Stop sim2sim testing."""
+  # Stop both possible modes
   sim2sim_manager.stop()
-  
+  stop_robojudo_sim()
+
   # Kill any remaining ROS 2 processes to prevent context conflicts
   subprocess.run(["pkill", "-f", "ros2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
   subprocess.run(["pkill", "-f", "joy_teleop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
   subprocess.run(["pkill", "-f", "mujoco"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-  
+
   return "🛑 Sim2Sim stopped", "🛑 Sim2Sim testing stopped"
 
 def get_sim2sim_output():
   """Get sim2sim output."""
+  global robojudo_runner
+
+  # Check if RoboJuDo mode is active
+  if robojudo_runner is not None:
+    if robojudo_runner._running:
+      return "🎮 RoboJuDo Virtual Controller Active\n\nUse the sliders to control the robot!\n\n✅ Simulation running", gr.Timer(active=True)
+    else:
+      return "🛑 RoboJuDo stopped", gr.Timer(active=False)
+
+  # Otherwise check motion tracking mode
   if sim2sim_manager.is_running():
     output = sim2sim_manager.get_all_output()
     if not output.strip():
@@ -1735,6 +2434,123 @@ def get_sim2sim_output():
     return output, gr.Timer(active=True)
   else:
     return "🛑 Sim2Sim not running", gr.Timer(active=False)
+
+# RoboJuDo Integration Functions
+def start_robojudo_sim(robot_type="g1", checkpoint_path=None):
+  """Start RoboJuDo simulation with optional custom policy loaded."""
+  global robojudo_runner
+
+  try:
+    # Stop any existing sim
+    stop_robojudo_sim()
+
+    # Import the runner
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+    from run_robojudo_gui import start_robojudo
+
+    policy_path = None
+    policy_loaded = False
+
+    # If checkpoint selected, export to ONNX and load it
+    if checkpoint_path and checkpoint_path != "No checkpoints found":
+      actual_policy_path = get_checkpoint_path(checkpoint_path)
+      success, export_msg = auto_export_onnx_if_needed(checkpoint_path)
+      if success:
+        policy_path = actual_policy_path
+        policy_loaded = True
+
+    # Start RoboJuDo (with or without custom policy)
+    robojudo_runner = start_robojudo(policy_path=policy_path)
+
+    if policy_loaded:
+      policy_name = Path(policy_path).name
+      return f"""✅ RoboJuDo started with multi-policy switching!
+
+**Custom Policy:** {policy_name}
+**Default Policy:** Unitree Locomotion
+
+🎮 **Controls:**
+- Sliders: Control robot movement
+- **🔵 X Button**: Switch TO custom policy
+- **🟡 Y Button**: Switch BACK to locomotion
+- 🟢 A/🔴 B: Fade in/out motion
+
+Currently active: 🚶 Default Locomotion
+""", "🚶 Locomotion (Press X → Custom)"
+    else:
+      return f"""✅ RoboJuDo started with default locomotion
+
+🎮 **Unitree Locomotion Active**
+
+Use the sliders and buttons to control the robot!
+
+💡 To add custom policy: Stop → Select checkpoint → Start again
+""", "🚶 Default Locomotion Only"
+  except Exception as e:
+    import traceback
+    return f"❌ Failed to start RoboJuDo: {str(e)}\n\n{traceback.format_exc()}", "Error"
+
+def stop_robojudo_sim():
+  """Stop RoboJuDo simulation."""
+  global robojudo_runner
+
+  if robojudo_runner is not None:
+    try:
+      robojudo_runner.stop()
+    except:
+      pass
+    robojudo_runner = None
+
+  return "🛑 RoboJuDo stopped", "Stopped"
+
+def set_robojudo_velocity(forward, strafe, yaw):
+  """Update RoboJuDo virtual controller velocity."""
+  global robojudo_runner
+
+  if robojudo_runner is not None and robojudo_runner._running:
+    robojudo_runner.set_velocity(forward=forward, strafe=strafe, yaw=yaw)
+    return f"✅ Velocity updated: fwd={forward:.1f}, strafe={strafe:.1f}, yaw={yaw:.1f}"
+  return "⚠️ RoboJuDo not running"
+
+def zero_robojudo_velocity():
+  """Reset all velocity commands to zero."""
+  global robojudo_runner
+
+  if robojudo_runner is not None and robojudo_runner._running:
+    robojudo_runner.set_velocity(0, 0, 0)
+    return 0.0, 0.0, 0.0
+  return 0.0, 0.0, 0.0
+
+def reset_robojudo():
+  """Reset RoboJuDo simulation."""
+  global robojudo_runner
+
+  if robojudo_runner is not None and robojudo_runner._running:
+    robojudo_runner.reset()
+    robojudo_runner.set_velocity(0, 0, 0)
+    return "🔄 Robot reset", 0.0, 0.0, 0.0
+  return "⚠️ RoboJuDo not running", 0.0, 0.0, 0.0
+
+def press_robojudo_button(button_name):
+  """Press a virtual button on the controller."""
+  global robojudo_runner
+
+  if robojudo_runner is not None and robojudo_runner._running:
+    robojudo_runner.press_button(button_name)
+
+    button_actions = {
+      "A": "🛑 Shutdown requested",
+      "X": "🎯 Switching TO custom policy...",
+      "B": "⏸️ Motion Fade Out (stop playing)",
+      "Y": "🚶 Switching BACK to locomotion...",
+      "L1": "🔘 L1 pressed",
+      "R1": "🔘 R1 pressed"
+    }
+
+    return button_actions.get(button_name, f"🔘 Button {button_name} pressed")
+  return "⚠️ RoboJuDo not running"
 
 def start_sim2real(checkpoint_path, robot_type, robot_ip, robot_user, start_step, ext_pos_corr):
   """Start sim2real testing with SSH deployment to Jetson Orin."""
@@ -1936,8 +2752,11 @@ def launch_tensorboard():
                    stderr=subprocess.DEVNULL)
     time.sleep(1)
 
-    cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
-    tensorboard_manager.run_command(cmd)
+    cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0", "--bind_all"]
+    env = os.environ.copy()
+    env['BROWSER'] = 'echo'
+    env['TENSORBOARD_BINARY_PATH'] = 'echo'
+    tensorboard_manager.run_command(cmd, env=env)
 
     # Show loading state (iframe will load when ready)
     loading_html = '''<div style="width: 100%; height: 1200px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
@@ -2053,10 +2872,15 @@ def get_tensorboard_status():
   return iframe_default, "Click 'Restart Server' to start", gr.Timer(active=False)
 
 # Build the GUI with world-class UX
-with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
-  gr.Markdown("# 🤖 mjlab Training Studio")
-  gr.Markdown("*Professional robotics training with guided workflows*")
-  
+with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
+  # Header with logo
+  with gr.Row():
+    with gr.Column(scale=1):
+      gr.Image("app/gui/experiential_logo.png", height=80, width=200, show_label=False, container=False)
+    with gr.Column(scale=5):
+      gr.Markdown("# 🤖 Motion Training Studio")
+      gr.Markdown("*Professional motion imitation and policy deployment*")
+
   # Create hidden global_device for all tabs to reference
   global_device = gr.Dropdown(choices=["cuda:0", "cuda:1", "cpu"], value="cuda:0", visible=False)
   
@@ -2066,7 +2890,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
     # Tab 1: Getting Started (Beginner)
     with gr.Tab("🚀 Getting Started"):
       gr.Markdown("""
-      # Welcome to mjlab Training Studio!
+      # Welcome to Motion Training Studio!
 
       **Professional GPU-accelerated robot training with complete deployment pipeline**
 
@@ -2416,6 +3240,214 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
 
       **🤖 Built with GPU-accelerated MuJoCo Warp | 🚀 Complete train-to-deploy pipeline | 🎯 Supports Unitree G1 & Go1**
       """)
+    with gr.Tab("✂️ Motion Processing"):
+      gr.Markdown("### Visualize & Crop Motion Data")
+      gr.Markdown("*Load motion CSV → Visualize with 3D preview → Crop & save segments*")
+
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Select Motion")
+
+          mp_robot_type = gr.Radio(
+            choices=["g1", "go1"],
+            value="g1",
+            label="Robot Type",
+            info="Select the robot type for visualization"
+          )
+
+          mp_motion_file = gr.Dropdown(
+            choices=list_lafan1_motions("g1"),  # Initialize with G1 motions
+            label="Select Motion from Dataset",
+            info="Browse LAFAN1 dataset motions",
+            interactive=True
+          )
+
+          mp_custom_csv = gr.File(
+            label="Or Upload Custom CSV",
+            file_types=[".csv"],
+            type="filepath"
+          )
+
+          load_visualization_btn = gr.Button("📊 Load & Visualize", variant="primary", size="lg")
+
+          gr.Markdown("---")
+          gr.Markdown("#### Crop Settings")
+
+          with gr.Row():
+            mp_add_start_transition = gr.Checkbox(
+              label="Start Transition",
+              value=True,
+              info="Add standing pose transition at start"
+            )
+            mp_add_end_transition = gr.Checkbox(
+              label="End Transition",
+              value=True,
+              info="Add standing pose transition at end"
+            )
+
+          mp_transition_frames = gr.Number(
+            label="Transition Length (frames)",
+            value=30,
+            precision=0,
+            minimum=5,
+            maximum=120,
+            info="Frames for smooth transitions"
+          )
+
+          mp_crop_motion_btn = gr.Button("✂️ Crop & Save Motion", variant="primary", size="lg")
+
+          mp_crop_output = gr.Textbox(
+            label="Output",
+            interactive=False,
+            lines=8,
+            visible=False
+          )
+
+        with gr.Column(scale=2):
+          gr.Markdown("#### 3D Visualization")
+
+          viser_iframe = gr.HTML(
+            value="<div style='width: 100%; height: 600px; border: 2px solid #333; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;'>🎬 Load a motion to start visualization</div>",
+            label="Viser 3D Preview"
+          )
+
+          gr.Markdown("#### Timeline Controls")
+
+          # Timeline bar with all controls in one compact row
+          with gr.Row():
+            play_pause_btn = gr.Button("▶️", variant="primary", scale=0, min_width=50)
+            stop_btn = gr.Button("⏹️", variant="secondary", scale=0, min_width=50)
+            frame_info = gr.Textbox(
+              value="No motion loaded",
+              interactive=False,
+              show_label=False,
+              scale=1,
+              container=False
+            )
+            playback_speed = gr.Slider(
+              minimum=0.25,
+              maximum=2.0,
+              value=1.0,
+              step=0.25,
+              show_label=False,
+              scale=1,
+              container=False,
+              info="Speed"
+            )
+            smooth_loop_checkbox = gr.Checkbox(
+              label="Smooth Loop",
+              value=False,
+              scale=0,
+              container=False,
+              info="Interpolate between end and start"
+            )
+
+          # Scrubber with in/out point markers
+          frame_slider = gr.Slider(
+            minimum=0,
+            maximum=100,
+            value=0,
+            step=1,
+            label="Timeline",
+            info="Drag to scrub • Use buttons below to set crop points",
+            visible=False
+          )
+
+          # In/Out point controls directly below scrubber
+          with gr.Row():
+            set_in_point_btn = gr.Button("[ Set IN", variant="secondary", scale=1)
+            mp_crop_start = gr.Number(
+              value=None,
+              precision=0,
+              show_label=False,
+              scale=0,
+              min_width=80,
+              container=False,
+              interactive=False
+            )
+            mp_crop_end = gr.Number(
+              value=None,
+              precision=0,
+              show_label=False,
+              scale=0,
+              min_width=80,
+              container=False,
+              interactive=False
+            )
+            set_out_point_btn = gr.Button("Set OUT ]", variant="secondary", scale=1)
+            clear_points_btn = gr.Button("Clear", variant="secondary", scale=0, min_width=80)
+
+          is_playing = gr.State(False)
+
+      # Auto-update motion list when robot type changes
+      def update_mp_motion_list(robot):
+        motions = list_lafan1_motions(robot)
+        return gr.update(choices=motions, value=None if not motions else motions[0])
+
+      mp_robot_type.change(
+        fn=update_mp_motion_list,
+        inputs=mp_robot_type,
+        outputs=mp_motion_file
+      )
+
+      # Load and visualize motion
+      load_visualization_btn.click(
+        fn=visualize_motion_with_viser,
+        inputs=[mp_robot_type, mp_motion_file, mp_custom_csv, frame_slider],
+        outputs=[frame_info, frame_slider, viser_iframe]
+      ).then(
+        fn=lambda: "<iframe src='http://localhost:8081' width='100%' height='600px' style='border: 2px solid #333; border-radius: 8px;'></iframe>",
+        outputs=viser_iframe
+      )
+
+      # Frame slider change handler
+      frame_slider.change(
+        fn=update_visualization_frame,
+        inputs=frame_slider,
+        outputs=frame_info
+      )
+
+      # Play/Pause button handler
+      play_pause_btn.click(
+        fn=toggle_play_pause,
+        inputs=[is_playing, frame_slider, playback_speed, smooth_loop_checkbox],
+        outputs=[is_playing, frame_slider, play_pause_btn, frame_info]
+      )
+
+      # Stop button handler
+      stop_btn.click(
+        fn=stop_motion,
+        outputs=[frame_slider, play_pause_btn, frame_info]
+      )
+
+      # Set IN point (crop start)
+      set_in_point_btn.click(
+        fn=lambda f: f,
+        inputs=frame_slider,
+        outputs=mp_crop_start
+      )
+
+      # Set OUT point (crop end)
+      set_out_point_btn.click(
+        fn=lambda f: f,
+        inputs=frame_slider,
+        outputs=mp_crop_end
+      )
+
+      # Clear IN/OUT points
+      clear_points_btn.click(
+        fn=lambda: (None, None),
+        outputs=[mp_crop_start, mp_crop_end]
+      )
+
+      # Crop motion handler
+      mp_crop_motion_btn.click(
+        fn=crop_motion_csv,
+        inputs=[mp_robot_type, mp_motion_file, mp_custom_csv, mp_crop_start, mp_crop_end,
+                mp_add_start_transition, mp_add_end_transition, mp_transition_frames],
+        outputs=[mp_crop_output, mp_crop_output]
+      )
+
     
     # Tab 2: Velocity Tracking (Intermediate)
     with gr.Tab("🎯 Velocity Tracking"):
@@ -2840,8 +3872,10 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
               
               npz_refresh_btn = gr.Button("🔄 Refresh Motion List", size="sm")
               
+              initial_npz_files = list_processed_npz()
               npz_file_dropdown = gr.Dropdown(
-                choices=list_processed_npz(),
+                choices=initial_npz_files,
+                value=initial_npz_files[0] if initial_npz_files else None,
                 label="Processed Motion Files",
                 info="Select a processed NPZ file from Step 1",
                 allow_custom_value=True
@@ -2868,10 +3902,10 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
               motion_num_envs = gr.Slider(
                 label="Parallel Environments",
                 minimum=512,
-                maximum=8192,
-                value=1024,
+                maximum=10240,
+                value=8192,
                 step=512,
-                info="Fewer envs for motion imitation"
+                info="More envs = faster training (max ~10k due to collision buffer)"
               )
               
               motion_max_iter = gr.Number(
@@ -3041,7 +4075,7 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
         inputs=custom_csv,
         outputs=motion_name
       )
-      
+
       # Motion processing handlers
       process_motion_btn.click(
         fn=start_motion_processing,
@@ -3063,7 +4097,126 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       
       stop_motion_train_btn.click(fn=stop_training, outputs=motion_training_output)
       copy_motion_training_log_btn.click(fn=lambda x: x, inputs=motion_training_output, outputs=gr.Textbox(visible=False))
-    
+
+    # Tab 4: Motion Processing & Cropping
+    # Tab 5: ZED Motion Capture
+    with gr.Tab("📹 Motion Capture"):
+      gr.Markdown("### Capture Motion with ZED 2i Camera")
+      gr.Markdown("*Real-time 3D body tracking → Robot joint angles*")
+
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Camera Settings")
+
+          capture_output_name = gr.Textbox(
+            label="Output Name",
+            value="my_motion",
+            placeholder="e.g., dance_move, kick, jump",
+            info="Name for the captured motion"
+          )
+
+          capture_duration = gr.Number(
+            label="Duration (seconds)",
+            value=10,
+            minimum=1,
+            maximum=300,
+            info="How long to record (can stop early)"
+          )
+
+          capture_fps = gr.Dropdown(
+            label="FPS",
+            choices=[15, 30, 60],
+            value=30,
+            info="Camera framerate (higher = smoother)"
+          )
+
+          capture_resolution = gr.Dropdown(
+            label="Resolution",
+            choices=["HD720", "HD1080", "HD2K"],
+            value="HD720",
+            info="Camera resolution (higher = slower)"
+          )
+
+          gr.Markdown("---")
+
+          with gr.Row():
+            start_capture_btn = gr.Button("🎥 Start Capture", variant="primary", size="lg")
+            stop_capture_btn = gr.Button("⏹️ Stop", variant="stop")
+
+          capture_status = gr.Textbox(
+            label="Status",
+            lines=12,
+            interactive=False,
+            value="""📹 ZED 2i Motion Capture
+
+Requirements:
+• ZED 2i camera connected via USB 3.0
+• ZED SDK 5.0+ installed
+• Good lighting conditions
+• 2-3 meters from camera
+
+Instructions:
+1. Configure settings on the left
+2. Click "Start Capture"
+3. Stand in front of camera
+4. Perform your motion
+5. Wait for completion or stop early
+
+Output will be saved to app/datasets/processed/ in NPZ format ready for training.
+"""
+          )
+
+        with gr.Column(scale=2):
+          gr.Markdown("#### Live Capture Log")
+
+          capture_log = gr.Textbox(
+            label="Capture Output",
+            lines=25,
+            interactive=False,
+            show_copy_button=True
+          )
+
+          capture_refresh_btn = gr.Button("🔄 Refresh Log")
+
+      gr.Markdown("""
+      ---
+      ### What This Does
+
+      The ZED 2i camera uses AI-powered 3D body tracking to:
+      1. **Detect** your full body skeleton (34 keypoints)
+      2. **Track** 3D positions and orientations of all joints
+      3. **Retarget** human motion to robot joint angles (29 DOF for G1)
+      4. **Export** in NPZ format compatible with motion imitation training
+
+      **After Capture:**
+      - Go to "Motion Imitation" tab → "Step 2: Train"
+      - Select your captured motion from the dropdown
+      - Train the robot to imitate your performance!
+
+      **Tips:**
+      - Wear contrasting clothing for better tracking
+      - Keep full body visible in frame
+      - Avoid fast movements for better accuracy
+      - Start with short (5-10s) captures for testing
+      """)
+
+      # Event handlers
+      start_capture_btn.click(
+        fn=start_zed_capture,
+        inputs=[capture_output_name, capture_duration, capture_fps, capture_resolution],
+        outputs=capture_status
+      )
+
+      stop_capture_btn.click(
+        fn=stop_zed_capture,
+        outputs=capture_status
+      )
+
+      capture_refresh_btn.click(
+        fn=get_zed_capture_output,
+        outputs=capture_log
+      )
+
     # Tab 5: Visualization & Testing
     with gr.Tab("🎮 Test & Visualize"):
       gr.Markdown("### Test Your Trained Policies")
@@ -3229,73 +4382,271 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
     
     # Tab 6: Sim2Sim Testing
     with gr.Tab("🔄 Sim2Sim"):
-      gr.Markdown("### Sim2Sim Testing")
-      gr.Markdown("*Test your trained policies in simulation using mjlab environment*")
-      
+      gr.Markdown("### 🎮 RoboJuDo Virtual Controller - Policy Testing")
+      gr.Markdown("*Deploy and test your trained locomotion policies with real-time control*")
+
       with gr.Row():
+        # Left Column - Configuration and Status
         with gr.Column(scale=1):
-          gr.Markdown("#### Configuration")
-          
-          sim2sim_checkpoint = gr.Dropdown(
-            choices=initial_checkpoints,
-            value=initial_value,
-            label="🎯 Select Checkpoint",
-            info="Choose a trained policy to test"
-          )
-          
+          gr.Markdown("#### 🤖 Robot Configuration")
+
           sim2sim_robot_type = gr.Dropdown(
             choices=["g1", "go1"],
             value="g1",
-            label="🤖 Robot Type",
+            label="Robot Type",
             info="Select robot model"
           )
-          
-          sim2sim_start_step = gr.Number(
-            value=0,
-            label="📍 Start Step",
-            info="Motion start step (0 = beginning)"
-          )
-          
-          sim2sim_ext_pos_corr = gr.Checkbox(
-            label="🔧 External Position Correction",
-            value=False,
-            info="Enable external position correction"
-          )
-          
+
           with gr.Row():
-            sim2sim_start_btn = gr.Button("▶️ Start Sim2Sim", variant="primary", size="lg")
-            sim2sim_stop_btn = gr.Button("⏹️ Stop", variant="stop")
-        
-        with gr.Column(scale=2):
-          gr.Markdown("#### Output")
+            sim2sim_checkpoint = gr.Dropdown(
+              choices=initial_checkpoints,
+              value=initial_value,
+              label="🎯 Policy Checkpoint",
+              info="Select trained policy to deploy",
+              scale=4
+            )
+            sim2sim_refresh_btn = gr.Button("🔄", size="sm", scale=1, min_width=50)
+
+          with gr.Row():
+            sim2sim_start_btn = gr.Button("▶️ Start", variant="primary", size="lg")
+            sim2sim_stop_btn = gr.Button("⏹️ Stop", variant="stop", size="lg")
+
+          robojudo_policy_status = gr.Textbox(
+            label="📊 Current Policy",
+            value="No policy loaded",
+            interactive=False,
+            lines=2
+          )
+
+          gr.Markdown("---")
+          gr.Markdown("#### 📤 Output Log")
           sim2sim_output = gr.Textbox(
-            label="Sim2Sim Log",
-            lines=20,
-            max_lines=30,
+            label="System Messages",
+            lines=8,
+            max_lines=15,
             show_copy_button=True,
             interactive=False
           )
-      
+
+        # Middle Column - Left Stick and D-Pad
+        with gr.Column(scale=1):
+          gr.Markdown("#### 🕹️ Left Stick - Movement")
+          gr.Markdown("*Use sliders to control movement*")
+
+          # Left stick Y-axis (forward/backward)
+          robojudo_forward = gr.Slider(
+            minimum=-1.0,
+            maximum=1.0,
+            value=0.0,
+            step=0.05,
+            label="⬆️ Forward / Backward ⬇️",
+            info="Left stick Y-axis",
+            interactive=True
+          )
+
+          # Left stick X-axis (strafe)
+          robojudo_strafe = gr.Slider(
+            minimum=-1.0,
+            maximum=1.0,
+            value=0.0,
+            step=0.05,
+            label="⬅️ Strafe Left / Right ➡️",
+            info="Left stick X-axis",
+            interactive=True
+          )
+
+          with gr.Row():
+            robojudo_zero_btn = gr.Button("⭕ Zero All", size="lg", variant="secondary")
+
+          gr.Markdown("---")
+          gr.Markdown("#### 🔘 Action Buttons")
+
+          with gr.Row():
+            btn_y = gr.Button("🟡 Y\n→ Locomotion", size="sm")
+            btn_x = gr.Button("🔵 X\n→ Custom", size="sm")
+
+          with gr.Row():
+            btn_b = gr.Button("🔴 B\nPause Motion", size="sm")
+            btn_a = gr.Button("🟢 A\nPlay Motion", size="sm")
+
+        # Right Column - Right Stick and Triggers
+        with gr.Column(scale=1):
+          gr.Markdown("#### 🕹️ Right Stick - Rotation")
+          gr.Markdown("*Use slider to control rotation*")
+
+          # Right stick X-axis (yaw)
+          robojudo_yaw = gr.Slider(
+            minimum=-1.0,
+            maximum=1.0,
+            value=0.0,
+            step=0.05,
+            label="↶ Yaw Left / Right ↷",
+            info="Right stick X-axis",
+            interactive=True
+          )
+
+          with gr.Row():
+            robojudo_reset_btn = gr.Button("🔄 Reset Robot", size="lg", variant="secondary")
+
+          gr.Markdown("---")
+          gr.Markdown("#### 🎯 Shoulder Buttons")
+
+          with gr.Row():
+            btn_l1 = gr.Button("L1", size="lg")
+            btn_r1 = gr.Button("R1", size="lg")
+
+          gr.Markdown("---")
+          gr.Markdown("""
+**Controls:**
+- **Left Stick**: Movement (forward/back, strafe)
+- **Right Stick**: Rotation (yaw)
+- **X Button**: Switch to custom policy
+- **Y Button**: Switch to locomotion
+- **B Button**: Stop motion playback (Fade Out)
+- **Y Button**: Reset motion to beginning
+- **A Button**: Emergency shutdown
+- **L1+R1**: Combo trigger (hold both)
+""")
+
       # Auto-refresh sim2sim output
       sim2sim_timer = gr.Timer(active=False)
       sim2sim_timer.tick(fn=get_sim2sim_output, outputs=[sim2sim_output, sim2sim_timer])
-      
-      # Event handlers
+
+      # Event handlers - Start/Stop
       sim2sim_start_btn.click(
-        fn=start_sim2sim,
-        inputs=[sim2sim_checkpoint, sim2sim_robot_type, sim2sim_start_step, sim2sim_ext_pos_corr],
-        outputs=[gr.Textbox(visible=False), sim2sim_output]
+        fn=lambda rt, ckpt: start_robojudo_sim(rt, ckpt),
+        inputs=[sim2sim_robot_type, sim2sim_checkpoint],
+        outputs=[sim2sim_output, robojudo_policy_status]
       )
+
       sim2sim_stop_btn.click(
-        fn=stop_sim2sim,
-        outputs=[gr.Textbox(visible=False), sim2sim_output]
+        fn=stop_robojudo_sim,
+        outputs=[sim2sim_output, robojudo_policy_status]
       )
-      
-      # Start timer when sim2sim starts
+
+      # Start/Stop timer
       sim2sim_start_btn.click(fn=lambda: gr.Timer(active=True), outputs=sim2sim_timer)
       sim2sim_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=sim2sim_timer)
-    
-    # Tab 7: Sim2Real Testing
+
+      # Refresh checkpoints button
+      def refresh_checkpoints():
+        checkpoints = format_checkpoint_list()
+        return gr.Dropdown(choices=checkpoints, value=checkpoints[0] if checkpoints else "No checkpoints found")
+
+      sim2sim_refresh_btn.click(
+        fn=refresh_checkpoints,
+        outputs=sim2sim_checkpoint
+      )
+
+      # Joystick event handlers - update velocity on any stick change
+      robojudo_forward.change(
+        fn=lambda f, s, y: set_robojudo_velocity(f, s, y),
+        inputs=[robojudo_forward, robojudo_strafe, robojudo_yaw],
+        outputs=[sim2sim_output]
+      )
+      robojudo_strafe.change(
+        fn=lambda f, s, y: set_robojudo_velocity(f, s, y),
+        inputs=[robojudo_forward, robojudo_strafe, robojudo_yaw],
+        outputs=[sim2sim_output]
+      )
+      robojudo_yaw.change(
+        fn=lambda f, s, y: set_robojudo_velocity(f, s, y),
+        inputs=[robojudo_forward, robojudo_strafe, robojudo_yaw],
+        outputs=[sim2sim_output]
+      )
+
+      # Zero and Reset buttons
+      robojudo_zero_btn.click(
+        fn=zero_robojudo_velocity,
+        outputs=[robojudo_forward, robojudo_strafe, robojudo_yaw]
+      )
+
+      robojudo_reset_btn.click(
+        fn=reset_robojudo,
+        outputs=[sim2sim_output, robojudo_forward, robojudo_strafe, robojudo_yaw]
+      )
+
+      # Action buttons - Unitree controller
+      btn_a.click(
+        fn=lambda: press_robojudo_button("A"),
+        outputs=[sim2sim_output]
+      )
+      btn_b.click(
+        fn=lambda: press_robojudo_button("B"),
+        outputs=[sim2sim_output]
+      )
+      btn_x.click(
+        fn=lambda: press_robojudo_button("X"),
+        outputs=[sim2sim_output]
+      )
+      btn_y.click(
+        fn=lambda: press_robojudo_button("Y"),
+        outputs=[sim2sim_output]
+      )
+      btn_l1.click(
+        fn=lambda: press_robojudo_button("L1"),
+        outputs=[sim2sim_output]
+      )
+      btn_r1.click(
+        fn=lambda: press_robojudo_button("R1"),
+        outputs=[sim2sim_output]
+      )
+
+
+    # Tab 7: Checkpoint Comparison
+    with gr.Tab("📊 Checkpoint Comparison"):
+      gr.Markdown("### Compare Training Results Side-by-Side")
+      gr.Markdown("*Compare 2-4 checkpoints to find the best performing policy for deployment*")
+
+      # Get initial checkpoint list
+      comp_checkpoints = format_checkpoint_list()
+
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Select Checkpoints")
+
+          checkpoint_comp_1 = gr.Dropdown(
+            choices=comp_checkpoints,
+            label="Checkpoint 1 (Required)",
+            info="First checkpoint to compare"
+          )
+
+          checkpoint_comp_2 = gr.Dropdown(
+            choices=comp_checkpoints,
+            label="Checkpoint 2 (Required)",
+            info="Second checkpoint to compare"
+          )
+
+          checkpoint_comp_3 = gr.Dropdown(
+            choices=comp_checkpoints,
+            label="Checkpoint 3 (Optional)",
+            info="Third checkpoint (optional)"
+          )
+
+          checkpoint_comp_4 = gr.Dropdown(
+            choices=comp_checkpoints,
+            label="Checkpoint 4 (Optional)",
+            info="Fourth checkpoint (optional)"
+          )
+
+          compare_btn = gr.Button("🔍 Compare Checkpoints", variant="primary", size="lg")
+
+          gr.Markdown("---")
+          gr.Markdown("#### Winner")
+          winner_display = gr.Markdown("*Select checkpoints and click Compare to see results*")
+
+        with gr.Column(scale=2):
+          gr.Markdown("#### Comparison Results")
+          comparison_table = gr.Markdown("*No comparison results yet*")
+
+      # Event handler
+      compare_btn.click(
+        fn=run_checkpoint_comparison,
+        inputs=[checkpoint_comp_1, checkpoint_comp_2, checkpoint_comp_3, checkpoint_comp_4],
+        outputs=[comparison_table, winner_display]
+      )
+
+    # Tab 8: Sim2Real Testing
     with gr.Tab("🤖 Sim2Real"):
       gr.Markdown("### Sim2Real Deployment via SSH")
       gr.Markdown("*Deploy trained policies to real robots over WiFi using SSH to Jetson Orin*")
@@ -3612,8 +4963,130 @@ with gr.Blocks(title="mjlab Training Studio", theme=gr.themes.Soft()) as app:
       
       **Ready to start?** Go to the **"🚀 Getting Started"** tab and choose your path!
       """)
-    
-    # Tab 10: Settings (moved to end)
+
+    # Tab 10: Motion Library
+    with gr.Tab("📚 Motion Library"):
+      gr.Markdown("### Organize and Manage Your Motion Collection")
+      gr.Markdown("*Tag, search, and organize all your processed motion files*")
+
+      # Initialize library on load
+      initial_stats, initial_table, initial_names = refresh_motion_library()
+
+      with gr.Row():
+        library_stats = gr.Markdown(value=initial_stats)
+
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Search & Filter")
+
+          search_query = gr.Textbox(
+            label="Search",
+            placeholder="Enter motion name...",
+            info="Search by motion name"
+          )
+
+          tag_filter = gr.Dropdown(
+            choices=["All", "dance", "sports", "locomotion", "martial_arts", "acrobatics", "custom", "test", "favorite"],
+            value="All",
+            label="Filter by Tag",
+            info="Filter motions by tag"
+          )
+
+          starred_only = gr.Checkbox(
+            label="⭐ Starred only",
+            value=False,
+            info="Show only starred motions"
+          )
+
+          refresh_library_btn = gr.Button("🔄 Refresh Library", variant="secondary")
+
+          gr.Markdown("---")
+          gr.Markdown("#### Selected Motion Actions")
+
+          selected_motion = gr.Dropdown(
+            choices=initial_names.get('choices', []),
+            label="Select Motion",
+            info="Choose a motion to tag/star/delete"
+          )
+
+          with gr.Row():
+            star_btn = gr.Button("⭐ Star", size="sm")
+            delete_btn = gr.Button("🗑️ Delete", variant="stop", size="sm")
+
+          motion_tags_input = gr.CheckboxGroup(
+            choices=["dance", "sports", "locomotion", "martial_arts", "acrobatics", "custom", "test", "favorite"],
+            label="Add Tags",
+            info="Select tags to add to this motion"
+          )
+
+          tag_motion_btn = gr.Button("🏷️ Apply Tags", variant="primary")
+
+          motion_notes = gr.Textbox(
+            label="Notes",
+            lines=3,
+            placeholder="Add notes about this motion...",
+            info="Optional notes about the motion"
+          )
+
+          save_notes_btn = gr.Button("💾 Save Notes")
+
+          # Action feedback
+          action_feedback = gr.Markdown("")
+
+        with gr.Column(scale=2):
+          gr.Markdown("#### Motion Library")
+          library_table = gr.Markdown(value=initial_table)
+
+      # Event handlers
+      refresh_library_btn.click(
+        fn=refresh_motion_library,
+        inputs=[search_query, tag_filter, starred_only],
+        outputs=[library_stats, library_table, selected_motion]
+      )
+
+      search_query.change(
+        fn=refresh_motion_library,
+        inputs=[search_query, tag_filter, starred_only],
+        outputs=[library_stats, library_table, selected_motion]
+      )
+
+      tag_filter.change(
+        fn=refresh_motion_library,
+        inputs=[search_query, tag_filter, starred_only],
+        outputs=[library_stats, library_table, selected_motion]
+      )
+
+      starred_only.change(
+        fn=refresh_motion_library,
+        inputs=[search_query, tag_filter, starred_only],
+        outputs=[library_stats, library_table, selected_motion]
+      )
+
+      tag_motion_btn.click(
+        fn=tag_selected_motion,
+        inputs=[selected_motion, motion_tags_input],
+        outputs=[action_feedback]
+      )
+
+      star_btn.click(
+        fn=star_selected_motion,
+        inputs=[selected_motion],
+        outputs=[action_feedback]
+      )
+
+      delete_btn.click(
+        fn=delete_selected_motion,
+        inputs=[selected_motion],
+        outputs=[action_feedback]
+      )
+
+      save_notes_btn.click(
+        fn=save_motion_notes,
+        inputs=[selected_motion, motion_notes],
+        outputs=[action_feedback]
+      )
+
+    # Tab 11: Settings (moved to end)
     with gr.Tab("⚙️ Settings"):
       gr.Markdown("### Global Configuration")
       gr.Markdown("*Settings and system information*")
@@ -3904,8 +5377,13 @@ if __name__ == "__main__":
                    stderr=subprocess.DEVNULL)
     time.sleep(1)
 
-    tb_cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0"]
-    tensorboard_manager.run_command(tb_cmd)
+    tb_cmd = ["uv", "run", "tensorboard", "--logdir", "logs/rsl_rl", "--port", "6006", "--host", "0.0.0.0", "--reload_interval", "30", "--bind_all"]
+    # Set environment variables to prevent auto-opening browser
+    import os
+    env = os.environ.copy()
+    env['BROWSER'] = 'echo'  # Redirect browser open to echo (does nothing)
+    env['TENSORBOARD_BINARY_PATH'] = 'echo'  # Additional TensorBoard-specific env var
+    tensorboard_manager.run_command(tb_cmd, env=env)
     print("✅ TensorBoard server starting at http://localhost:6006")
     print("   (Will be ready in ~10 seconds)")
   except Exception as e:
@@ -3918,5 +5396,6 @@ if __name__ == "__main__":
     server_name="0.0.0.0",
     server_port=7860,
     share=False,
-    show_error=True
+    show_error=True,
+    inbrowser=False  # Don't auto-open browser to prevent repeated launches
   )

@@ -1,3 +1,9 @@
 [submodule "motion_tracking_controller"]
 	path = motion_tracking_controller
 	url = https://github.com/HybridRobotics/motion_tracking_controller.git
+[submodule "external/GMR"]
+	path = external/GMR
+	url = https://github.com/YanjieZe/GMR.git
+[submodule "external/RoboJuDo"]
+	path = external/RoboJuDo
+	url = https://github.com/GDDG08/RoboJuDo.git
