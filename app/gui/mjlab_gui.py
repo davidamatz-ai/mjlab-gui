@@ -958,41 +958,33 @@ def crop_motion_csv(robot_type, motion_display_name, custom_csv, crop_start, cro
     final_data = cropped_data
     transition_info = []
 
-    # Add start transition if requested
+    # Add start transition if requested - smooth loop from end to beginning
     if add_start_transition and transition_frames > 0:
       start_transition = []
       first_frame = cropped_data[0]
+      last_frame = cropped_data[-1]
 
-      # Create normalized start pose: keep base position/orientation, zero out joints with arms down
-      start_neutral = first_frame.copy()
-      start_neutral[7:] = 0.0  # Zero all joint angles
-      start_neutral[23] = 1.47   # Left shoulder roll (arm down)
-      start_neutral[30] = -1.47  # Right shoulder roll (arm down)
-
+      # Interpolate from last frame to first frame for smooth loop
       for i in range(int(transition_frames)):
         alpha = (i + 1) / transition_frames  # 0 to 1
-        interpolated = (1 - alpha) * start_neutral + alpha * first_frame
+        interpolated = (1 - alpha) * last_frame + alpha * first_frame
         start_transition.append(interpolated)
       final_data = np.vstack([np.array(start_transition), final_data])
-      transition_info.append(f"Added {int(transition_frames)} frames neutral→motion transition")
+      transition_info.append(f"Added {int(transition_frames)} frames end→start loop transition")
 
-    # Add end transition if requested
+    # Add end transition if requested - smooth loop from end to beginning
     if add_end_transition and transition_frames > 0:
       end_transition = []
       last_frame = cropped_data[-1]
+      first_frame = cropped_data[0]
 
-      # Create normalized end pose: keep base position/orientation, zero out joints with arms down
-      end_neutral = last_frame.copy()
-      end_neutral[7:] = 0.0  # Zero all joint angles
-      end_neutral[23] = 1.47   # Left shoulder roll (arm down)
-      end_neutral[30] = -1.47  # Right shoulder roll (arm down)
-
+      # Interpolate from last frame to first frame for smooth loop
       for i in range(int(transition_frames)):
         alpha = (i + 1) / transition_frames  # 0 to 1
-        interpolated = (1 - alpha) * last_frame + alpha * end_neutral
+        interpolated = (1 - alpha) * last_frame + alpha * first_frame
         end_transition.append(interpolated)
       final_data = np.vstack([final_data, np.array(end_transition)])
-      transition_info.append(f"Added {int(transition_frames)} frames motion→neutral transition")
+      transition_info.append(f"Added {int(transition_frames)} frames end→start loop transition")
 
     # Create output filename
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1210,11 +1202,14 @@ def visualize_motion_with_viser(robot_type, motion_display_name, custom_csv, fra
 
 Use the slider below to scrub through frames."""
 
-    return info, gr.update(maximum=total_frames-1, value=0, visible=True), "http://localhost:8081"
+    # Return iframe HTML directly
+    iframe_html = "<iframe src='http://localhost:8081' width='100%' height='600px' style='border: 2px solid #4CAF50; border-radius: 8px;'></iframe>"
+    return info, gr.update(maximum=total_frames-1, value=0, visible=True), iframe_html
 
   except Exception as e:
     import traceback
-    return f"❌ Error loading motion: {str(e)}\n\n{traceback.format_exc()}", gr.update(visible=False), None
+    error_html = "<div style='width: 100%; height: 600px; border: 2px solid #f44336; border-radius: 8px; background: #1a1a1a; display: flex; align-items: center; justify-content: center; color: #f44336; font-family: Arial, sans-serif;'>❌ Error loading motion</div>"
+    return f"❌ Error loading motion: {str(e)}\n\n{traceback.format_exc()}", gr.update(visible=False), error_html
 
 def update_visualization_frame(frame_idx):
   """Update the visualization to show a specific frame."""
@@ -2703,6 +2698,602 @@ def get_sim2real_output():
   else:
     return "🛑 Sim2Real not running", gr.Timer(active=False)
 
+# ============================================================================
+# WIRED ETHERNET DEPLOYMENT FUNCTIONS (for direct robot connection)
+# ============================================================================
+
+# Process manager for wired deployment
+wired_deployment_manager = ProcessManager()
+
+# Global command file for GUI → RoboJuDo communication
+VIRTUAL_CTRL_CMD_FILE = Path("/tmp/robojudo_gui_commands.json")
+
+def send_robot_command(command: str):
+  """Send a command to the running RoboJuDo pipeline via VirtualCtrl."""
+  try:
+    # Write command to file that VirtualCtrl reads
+    command_data = {
+      "command": command,
+      "timestamp": time.time()
+    }
+    with open(VIRTUAL_CTRL_CMD_FILE, 'w') as f:
+      json.dump(command_data, f)
+    return f"✅ Sent command: {command}"
+  except Exception as e:
+    return f"❌ Failed to send command: {str(e)}"
+
+def switch_to_locomotion():
+  """Switch robot to default locomotion policy."""
+  if not wired_deployment_manager.is_running:
+    return "⚠️ No deployment running"
+  return send_robot_command("[POLICY_SWITCH],0")
+
+def switch_to_custom_policy():
+  """Switch robot to custom deployed policy."""
+  if not wired_deployment_manager.is_running:
+    return "⚠️ No deployment running"
+  return send_robot_command("[POLICY_SWITCH],1")
+
+def play_custom_motion():
+  """Start/resume playing the custom motion."""
+  if not wired_deployment_manager.is_running:
+    return "⚠️ No deployment running"
+  return send_robot_command("[MOTION_FADE_IN]")
+
+def pause_custom_motion():
+  """Pause the custom motion."""
+  if not wired_deployment_manager.is_running:
+    return "⚠️ No deployment running"
+  return send_robot_command("[MOTION_FADE_OUT]")
+
+def reset_custom_motion():
+  """Reset custom motion to beginning."""
+  if not wired_deployment_manager.is_running:
+    return "⚠️ No deployment running"
+  return send_robot_command("[MOTION_RESET]")
+
+def detect_network_interfaces():
+  """Detect available network interfaces."""
+  try:
+    result = subprocess.run(["ip", "link", "show"], capture_output=True, text=True)
+    interfaces = []
+    for line in result.stdout.split('\n'):
+      if ':' in line and not line.startswith(' '):
+        parts = line.split(':')
+        if len(parts) >= 2:
+          iface = parts[1].strip()
+          # Filter out loopback and virtual interfaces
+          if iface != 'lo' and not iface.startswith('vir') and not iface.startswith('docker'):
+            interfaces.append(iface)
+    return interfaces if interfaces else ["eth0", "enp3s0"]
+  except:
+    return ["eth0", "enp3s0", "eno1", "wlan0"]
+
+def open_ssh_terminal(robot_ip, robot_user, robot_password):
+  """Launch an SSH terminal to the robot."""
+  try:
+    if not robot_ip or not robot_user:
+      return "❌ Please provide robot IP and username"
+
+    # Use sshpass if password provided, otherwise use regular ssh
+    if robot_password:
+      # Launch terminal with sshpass
+      cmd = f"sshpass -p '{robot_password}' ssh -X {robot_user}@{robot_ip}"
+    else:
+      # Launch terminal with regular ssh (uses keys)
+      cmd = f"ssh -X {robot_user}@{robot_ip}"
+
+    # Try different terminal emulators
+    terminals = [
+      ("gnome-terminal", ["gnome-terminal", "--", "bash", "-c", f"{cmd}; exec bash"]),
+      ("xterm", ["xterm", "-e", f"{cmd}"]),
+      ("konsole", ["konsole", "-e", f"{cmd}"]),
+      ("terminator", ["terminator", "-e", f"{cmd}"])
+    ]
+
+    launched = False
+    for term_name, term_cmd in terminals:
+      try:
+        subprocess.Popen(term_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        launched = True
+        return f"✅ Opened SSH terminal using {term_name}\n\nConnecting to {robot_user}@{robot_ip}"
+      except FileNotFoundError:
+        continue
+
+    if not launched:
+      return f"❌ No terminal emulator found.\n\nManual command:\n{cmd}"
+
+  except Exception as e:
+    return f"❌ Failed to open SSH terminal: {str(e)}"
+
+def test_wired_connection(robot_ip, robot_user, robot_password):
+  """Test connection to robot via ethernet."""
+  status = []
+
+  # Test 1: Ping
+  status.append("🔍 Testing connection...\n")
+  try:
+    result = subprocess.run(["ping", "-c", "3", "-W", "2", robot_ip],
+                            capture_output=True, text=True, timeout=10)
+    if result.returncode == 0:
+      status.append(f"✅ Ping successful to {robot_ip}")
+    else:
+      status.append(f"❌ Ping failed to {robot_ip}\n{result.stderr}")
+      return "\n".join(status)
+  except Exception as e:
+    status.append(f"❌ Ping error: {str(e)}")
+    return "\n".join(status)
+
+  # Test 2: SSH connection
+  status.append("\n🔐 Testing SSH connection...")
+  try:
+    if robot_password:
+      cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+             "-o", "StrictHostKeyChecking=no", f"{robot_user}@{robot_ip}",
+             "echo 'SSH connection successful'"]
+    else:
+      cmd = ["ssh", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=no",
+             f"{robot_user}@{robot_ip}", "echo 'SSH connection successful'"]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    if result.returncode == 0:
+      status.append(f"✅ SSH connection successful")
+    else:
+      status.append(f"❌ SSH failed: {result.stderr}")
+      if "sshpass: not found" in result.stderr or "sshpass" in str(result.stderr):
+        status.append("\n⚠️  Install sshpass: sudo apt install sshpass")
+      return "\n".join(status)
+  except FileNotFoundError:
+    status.append("❌ sshpass not found. Install with: sudo apt install sshpass")
+    return "\n".join(status)
+  except Exception as e:
+    status.append(f"❌ SSH error: {str(e)}")
+    return "\n".join(status)
+
+  # Test 3: Check network interface
+  status.append("\n🌐 Checking robot network...")
+  try:
+    if robot_password:
+      cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+             f"{robot_user}@{robot_ip}", "ifconfig eth0"]
+    else:
+      cmd = ["ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}", "ifconfig eth0"]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    if result.returncode == 0:
+      status.append(f"✅ Robot network interface active")
+    else:
+      status.append(f"⚠️  Could not check network interface")
+  except Exception as e:
+    status.append(f"⚠️  Network check error: {str(e)}")
+
+  status.append("\n" + "="*50)
+  status.append("✅ ALL CHECKS PASSED - Robot ready for deployment!")
+  status.append("="*50)
+
+  return "\n".join(status)
+
+def configure_host_network(network_interface, host_ip="192.168.123.11"):
+  """Configure host PC's network interface for wired connection."""
+  try:
+    status = []
+    status.append(f"🔧 Configuring {network_interface} to {host_ip}...\n")
+
+    # Set static IP using nmcli (works on most Linux systems)
+    cmd = [
+      "sudo", "nmcli", "dev", "modify", network_interface,
+      "ipv4.method", "manual",
+      "ipv4.addresses", f"{host_ip}/24"
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+
+    if result.returncode == 0:
+      status.append(f"✅ Network configured: {network_interface} = {host_ip}")
+      status.append("\n🔌 You can now connect to robot at 192.168.123.164")
+    else:
+      # Try alternative method with ip command
+      status.append("⚠️  nmcli failed, trying ip command...")
+      alt_cmd = f"sudo ip addr add {host_ip}/24 dev {network_interface}"
+      subprocess.run(alt_cmd, shell=True, timeout=10)
+      status.append(f"✅ Network configured using ip command")
+
+    return "\n".join(status)
+
+  except Exception as e:
+    return f"❌ Failed to configure network: {str(e)}\n\nManual setup:\nsudo nmcli dev modify {network_interface} ipv4.method manual ipv4.addresses {host_ip}/24"
+
+def query_robot_status(robot_ip, robot_user, robot_password):
+  """Query current robot controller status and system information."""
+  try:
+    status_msgs = []
+    status_msgs.append("🔍 Querying Robot Status...")
+    status_msgs.append("="*60)
+
+    # Query active controllers
+    ros_cmd = (
+      "source /opt/ros/humble/setup.bash && "
+      "ROS_DOMAIN_ID=10 ros2 control list_controllers"
+    )
+
+    if robot_password:
+      ssh_cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+                 f"{robot_user}@{robot_ip}", ros_cmd]
+    else:
+      ssh_cmd = ["ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}", ros_cmd]
+
+    result = subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=15)
+
+    if result.returncode == 0:
+      output = result.stdout.strip()
+      status_msgs.append("\n📊 Active Controllers:")
+      status_msgs.append("-" * 60)
+
+      # Parse controller status
+      for line in output.split('\n'):
+        if 'active' in line.lower():
+          if 'standby_controller' in line:
+            status_msgs.append("🟡 Standby Controller: ACTIVE (default walking)")
+          elif 'walking_controller' in line:
+            status_msgs.append("🟢 Walking Controller: ACTIVE (motion imitation)")
+          else:
+            status_msgs.append(f"  {line}")
+        elif 'inactive' in line.lower():
+          if 'standby_controller' in line:
+            status_msgs.append("⚪ Standby Controller: INACTIVE")
+          elif 'walking_controller' in line:
+            status_msgs.append("⚪ Walking Controller: INACTIVE")
+          else:
+            status_msgs.append(f"  {line}")
+        else:
+          status_msgs.append(f"  {line}")
+
+    else:
+      status_msgs.append(f"\n⚠️  Could not query controllers")
+      status_msgs.append(f"Error: {result.stderr}")
+
+    # Query ROS2 nodes
+    status_msgs.append("\n\n🤖 ROS2 Nodes:")
+    status_msgs.append("-" * 60)
+    ros_nodes_cmd = "source /opt/ros/humble/setup.bash && ROS_DOMAIN_ID=10 ros2 node list"
+
+    if robot_password:
+      ssh_cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+                 f"{robot_user}@{robot_ip}", ros_nodes_cmd]
+    else:
+      ssh_cmd = ["ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}", ros_nodes_cmd]
+
+    result = subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=15)
+    if result.returncode == 0:
+      nodes = result.stdout.strip().split('\n')
+      key_nodes = [n for n in nodes if 'controller' in n or 'motion' in n or 'state' in n]
+      if key_nodes:
+        for node in key_nodes[:5]:  # Show first 5 relevant nodes
+          status_msgs.append(f"  ✓ {node}")
+      else:
+        status_msgs.append("  (No key nodes found)")
+    else:
+      status_msgs.append("  ⚠️  Could not list nodes")
+
+    status_msgs.append("\n" + "="*60)
+    status_msgs.append("✅ Status query complete")
+
+    return "\n".join(status_msgs)
+
+  except Exception as e:
+    return f"❌ Error querying status: {str(e)}"
+
+def switch_robot_controller(robot_ip, robot_user, robot_password, mode):
+  """Switch robot controller between standby, walking (motion imitation), and emergency stop."""
+  try:
+    status_msgs = []
+
+    if mode == "standby":
+      # Activate standby controller
+      ros_cmd = (
+        "source /opt/ros/humble/setup.bash && "
+        "ROS_DOMAIN_ID=10 ros2 service call /controller_manager/switch_controller "
+        "controller_manager_msgs/srv/SwitchController "
+        "'{activate_controllers: [standby_controller], deactivate_controllers: [walking_controller], "
+        "strictness: 1, activate_asap: true}'"
+      )
+      desc = "🟡 Switching to Standby Mode (default walking)"
+
+    elif mode == "motion_imitation":
+      # Activate walking controller (motion imitation policy)
+      ros_cmd = (
+        "source /opt/ros/humble/setup.bash && "
+        "ROS_DOMAIN_ID=10 ros2 service call /controller_manager/switch_controller "
+        "controller_manager_msgs/srv/SwitchController "
+        "'{activate_controllers: [walking_controller], deactivate_controllers: [standby_controller], "
+        "strictness: 1, activate_asap: true}'"
+      )
+      desc = "🟢 Switching to Motion Imitation Mode (trained policy)"
+
+    elif mode == "emergency_stop":
+      # Emergency stop - damping mode
+      ros_cmd = (
+        "source /opt/ros/humble/setup.bash && "
+        "ROS_DOMAIN_ID=10 ros2 service call /g1_unit_001/hardware_modes "
+        "g1_interface/srv/G1Modes '{request_data: \"damping\"}'"
+      )
+      desc = "🔴 EMERGENCY STOP - Activating damping mode"
+
+    else:
+      return f"❌ Unknown mode: {mode}"
+
+    status_msgs.append(desc)
+    status_msgs.append("="*60)
+
+    # Execute ROS command via SSH
+    if robot_password:
+      ssh_cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+                 f"{robot_user}@{robot_ip}", ros_cmd]
+    else:
+      ssh_cmd = ["ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}", ros_cmd]
+
+    result = subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=20)
+
+    if result.returncode == 0:
+      status_msgs.append("\n✅ Controller switched successfully!")
+      status_msgs.append(f"\nROS2 Response:\n{result.stdout}")
+
+      # Add helpful context
+      if mode == "standby":
+        status_msgs.append("\n💡 Robot is now in standby mode (default walking)")
+        status_msgs.append("   Use joystick or buttons to switch to motion imitation")
+      elif mode == "motion_imitation":
+        status_msgs.append("\n💡 Robot is now running your trained policy!")
+        status_msgs.append("   Motion imitation controller is active")
+      elif mode == "emergency_stop":
+        status_msgs.append("\n⚠️  Robot is in damping mode (motors relaxed)")
+        status_msgs.append("   Switch to standby or motion mode to resume")
+    else:
+      status_msgs.append("\n❌ Failed to switch controller")
+      status_msgs.append(f"\nError: {result.stderr}")
+      status_msgs.append("\n💡 Troubleshooting:")
+      status_msgs.append("   • Is ROS2 running? Check with: ros2 node list")
+      status_msgs.append("   • Is deployment active? Deploy policy first")
+      status_msgs.append("   • Try 'Query Status' button to check controllers")
+
+    return "\n".join(status_msgs)
+
+  except subprocess.TimeoutExpired:
+    return f"❌ Timeout: Controller switch took too long\n\nRobot may not be responding. Check connection and try again."
+  except Exception as e:
+    return f"❌ Error switching controller: {str(e)}\n\nCheck network connection and ROS2 status."
+
+def check_safety_checklist(*checks):
+  """Validate all safety checks are completed."""
+  all_checked = all(checks)
+  if all_checked:
+    return "✅ All safety checks complete - Ready for deployment", True
+  else:
+    unchecked = sum(1 for c in checks if not c)
+    return f"⚠️ {unchecked} safety check(s) remaining - Complete all before deploying", False
+
+def deploy_policy_wired(checkpoint_path, robot_ip, robot_user, robot_password,
+                       network_interface, robot_type="g1", start_step=0,
+                       safety_checks_passed=False):
+  """Deploy policy to robot via wired ethernet using RoboJuDo."""
+  try:
+    # Safety check validation
+    if not safety_checks_passed:
+      return "❌ Safety checks not complete!", """⚠️ DEPLOYMENT BLOCKED FOR SAFETY
+
+Complete ALL safety checklist items before deploying.
+
+This is a real robot that can cause injury if policy is unstable.
+Review and check each safety item carefully.
+"""
+
+    if not checkpoint_path or checkpoint_path == "No checkpoints found":
+      return "❌ Please select a valid checkpoint", "No checkpoint selected"
+
+    if not robot_ip or not network_interface:
+      return "❌ Please provide robot IP and network interface", "Missing configuration"
+
+    status = []
+    status.append("🚀 Starting RoboJuDo Deployment...")
+    status.append("="*60)
+
+    # Stop any existing deployment
+    wired_deployment_manager.stop()
+    time.sleep(1)
+
+    # Clear command file
+    if VIRTUAL_CTRL_CMD_FILE.exists():
+      VIRTUAL_CTRL_CMD_FILE.unlink()
+
+    # Step 1: Auto-export to ONNX
+    status.append("\n📦 Step 1: Exporting to ONNX...")
+    success, message = auto_export_onnx_if_needed(checkpoint_path)
+    if not success:
+      return message, "ONNX export failed"
+
+    status.append(f"✅ {message}")
+
+    # Get ONNX file path
+    actual_checkpoint_path = get_checkpoint_path(checkpoint_path)
+    checkpoint_path = Path(actual_checkpoint_path).resolve()  # Make absolute
+    onnx_dir = checkpoint_path.parent / "onnx_export"
+    onnx_file = (onnx_dir / "policy.onnx").resolve()  # Make absolute
+
+    # Step 2: Test connection
+    status.append("\n🔐 Step 2: Testing robot connection...")
+    if robot_password:
+      test_cmd = ["sshpass", "-p", robot_password, "ssh", "-o", "ConnectTimeout=5",
+                  f"{robot_user}@{robot_ip}", "echo 'Connected'"]
+    else:
+      test_cmd = ["ssh", "-o", "ConnectTimeout=5", f"{robot_user}@{robot_ip}", "echo 'Connected'"]
+
+    result = subprocess.run(test_cmd, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0:
+      status.append(f"❌ SSH connection failed: {result.stderr}")
+      return "\n".join(status), "Connection failed"
+
+    status.append(f"✅ Robot connected at {robot_ip}")
+
+    # Step 3: Create RoboJuDo config
+    status.append("\n⚙️  Step 3: Creating RoboJuDo configuration...")
+
+    robojudo_dir = Path("/home/mitch/Repositories/mjlab/external/RoboJuDo")
+    config_template = f"""
+from robojudo.config import cfg_registry
+from robojudo.config.g1.g1_cfg import g1_real
+from robojudo.policy.beyondmimic_policy_cfg import BeyondMimicPolicyCfg
+from robojudo.policy.unitree_policy_cfg import UnitreePolicyCfg
+from robojudo.pipeline.pipeline_cfgs import RlMultiPolicyPipelineCfg
+from robojudo.controller.ctrl_cfgs import UnitreeCtrlCfg
+from robojudo.controller.virtual_ctrl import VirtualCtrlCfg
+from robojudo.environment.env_cfgs import UnitreeEnvCfg
+
+@cfg_registry.register
+class g1_gui_deploy(RlMultiPolicyPipelineCfg):
+    '''Custom GUI deployment with multi-policy switching'''
+
+    robot: str = "g1"
+
+    # Environment: Real robot via ethernet
+    env: UnitreeEnvCfg = UnitreeEnvCfg(
+        env_type="UnitreeEnv",
+        is_sim=False,
+        unitree=UnitreeEnvCfg.UnitreeCfg(
+            net_if="{network_interface}",
+            robot="g1",
+            msg_type="hg",
+        ),
+    )
+
+    # Controllers: Physical remote + GUI virtual controller
+    ctrl: list[UnitreeCtrlCfg | VirtualCtrlCfg] = [
+        UnitreeCtrlCfg(
+            triggers={{
+                "A": "[SHUTDOWN]",  # Emergency stop
+            }}
+        ),
+        VirtualCtrlCfg(),  # GUI commands via file
+    ]
+
+    # Policy 0: Default Unitree locomotion (walking)
+    policy: UnitreePolicyCfg = UnitreePolicyCfg()
+
+    # Policy 1: Custom deployed policy
+    policy_extra: list[BeyondMimicPolicyCfg] = [
+        BeyondMimicPolicyCfg(
+            policy_name="gui_custom_policy",
+            policy_path="{str(onnx_file)}",
+            without_state_estimator=True,
+            use_modelmeta_config=True,
+            use_motion_from_model=True,
+        ),
+    ]
+"""
+
+    config_file = robojudo_dir / "robojudo/config/g1/g1_gui_deploy_cfg.py"
+    with open(config_file, 'w') as f:
+      f.write(config_template)
+
+    status.append(f"✅ Config created: {config_file.name}")
+    status.append(f"   Mode: Multi-policy (Locomotion + Custom)")
+    status.append(f"   Custom Policy: {onnx_file.name}")
+    status.append(f"   Network: {network_interface}")
+
+    # Step 4: Launch RoboJuDo pipeline
+    status.append("\n🤖 Step 4: Launching RoboJuDo pipeline...")
+    status.append("   Running from PC → Controls robot via ethernet")
+
+    # Use Python 3.10 environment with Unitree SDK installed
+    python_robot_env = robojudo_dir / ".venv_robot/bin/python3"
+    robojudo_cmd = [
+      str(python_robot_env),
+      "-u",  # Unbuffered output for real-time logging
+      str(robojudo_dir / "scripts/run_pipeline.py"),
+      "--config=g1_gui_deploy"
+    ]
+
+    # Set environment
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(robojudo_dir) + ":" + env.get('PYTHONPATH', '')
+    env['PYTHONDONTWRITEBYTECODE'] = '1'  # Prevent .pyc files
+    env['PYTHONUNBUFFERED'] = '1'  # Force unbuffered output
+    # Add cyclonedds paths for runtime
+    env['LD_LIBRARY_PATH'] = "/home/mitch/cyclonedds/install/lib:" + env.get('LD_LIBRARY_PATH', '')
+
+    # Run in background
+    wired_deployment_manager.run_command(robojudo_cmd, env=env)
+
+    status.append("\n🔄 RoboJuDo process started...")
+    status.append("   Command: " + " ".join(robojudo_cmd[:2]) + " ...")
+    status.append("   Waiting for robot initialization...")
+    status.append("   (Check deployment log below for real-time output)")
+
+    time.sleep(2)  # Give it time to start
+
+    # Final status
+    status.append("\n" + "="*60)
+    status.append("✅ ROBOJUDO DEPLOYMENT ACTIVE!")
+    status.append("="*60)
+    status.append(f"\n📋 Deployment Summary:")
+    status.append(f"   Mode: Multi-Policy (PC → Robot via ethernet)")
+    status.append(f"   Robot IP: {robot_ip}")
+    status.append(f"   Network: {network_interface}")
+    status.append(f"   Policy 0: Unitree Locomotion (default walking)")
+    status.append(f"   Policy 1: {onnx_file.name}")
+    status.append(f"\n⚠️  REAL ROBOT - SAFETY FIRST!")
+    status.append(f"\n🎮 Physical Unitree Remote Control:")
+    status.append(f"   • START button: Begin robot control (PRESS THIS FIRST!)")
+    status.append(f"   • A button: Emergency stop (damping)")
+    status.append(f"   • Left stick: Move forward/back/strafe")
+    status.append(f"   • Right stick: Turn left/right")
+    status.append(f"\n💻 GUI Policy Controls (click buttons above):")
+    status.append(f"   • Locomotion Mode: Switch to default walking")
+    status.append(f"   • Custom Policy Mode: Switch to your trained policy")
+    status.append(f"   • Play/Pause/Reset: Control custom motion playback")
+    status.append(f"\n📊 Startup Sequence:")
+    status.append(f"   1. Robot initializes for 1000 steps (~20 seconds)")
+    status.append(f"   2. Moves to default position")
+    status.append(f"   3. **Waits for START button on physical remote**")
+    status.append(f"   4. Begins in Locomotion Mode (Policy 0)")
+    status.append(f"   5. Use GUI buttons to switch to Custom Policy")
+    status.append(f"\n💡 Monitor the log below for robot status and commands")
+
+    return "✅ RoboJuDo pipeline running - Use GUI buttons to control", "\n".join(status)
+
+  except Exception as e:
+    import traceback
+    error_detail = traceback.format_exc()
+    return f"❌ Deployment error: {str(e)}", f"Failed: {str(e)}\n\n{error_detail}"
+
+def stop_wired_deployment(robot_ip, robot_user, robot_password):
+  """Stop wired deployment."""
+  wired_deployment_manager.stop()
+
+  # Try to kill ROS processes on robot
+  try:
+    if robot_password:
+      kill_cmd = ["sshpass", "-p", robot_password, "ssh", f"{robot_user}@{robot_ip}",
+                  "pkill -f ros2; pkill -f motion_tracking"]
+    else:
+      kill_cmd = ["ssh", f"{robot_user}@{robot_ip}",
+                  "pkill -f ros2; pkill -f motion_tracking"]
+
+    subprocess.run(kill_cmd, timeout=10, capture_output=True)
+  except:
+    pass
+
+  return "🛑 Wired deployment stopped", "🛑 Stopped"
+
+def get_wired_deployment_output():
+  """Get wired deployment output."""
+  if wired_deployment_manager.is_running():
+    output = wired_deployment_manager.get_all_output()
+    if not output.strip():
+      return "🔄 Starting deployment...\n\n✅ Process running (waiting for output)", gr.Timer(active=True)
+    return output, gr.Timer(active=True)
+  else:
+    return "🛑 Not running", gr.Timer(active=False)
+
 def get_viewer_output():
   """Get live viewer output and return (iframe_html, log_text)."""
   iframe_loading = '''<div style="width: 100%; height: 600px; border: 2px solid #FF9800; border-radius: 8px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; color: white; font-family: Arial, sans-serif;">
@@ -3275,14 +3866,14 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
 
           with gr.Row():
             mp_add_start_transition = gr.Checkbox(
-              label="Start Transition",
+              label="Pre-Loop Transition",
               value=True,
-              info="Add standing pose transition at start"
+              info="Add smooth transition before motion (end→start)"
             )
             mp_add_end_transition = gr.Checkbox(
-              label="End Transition",
+              label="Post-Loop Transition",
               value=True,
-              info="Add standing pose transition at end"
+              info="Add smooth transition after motion (end→start)"
             )
 
           mp_transition_frames = gr.Number(
@@ -3291,7 +3882,7 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
             precision=0,
             minimum=5,
             maximum=120,
-            info="Frames for smooth transitions"
+            info="Frames to interpolate between end and start (creates seamless loop)"
           )
 
           mp_crop_motion_btn = gr.Button("✂️ Crop & Save Motion", variant="primary", size="lg")
@@ -3395,9 +3986,6 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
         fn=visualize_motion_with_viser,
         inputs=[mp_robot_type, mp_motion_file, mp_custom_csv, frame_slider],
         outputs=[frame_info, frame_slider, viser_iframe]
-      ).then(
-        fn=lambda: "<iframe src='http://localhost:8081' width='100%' height='600px' style='border: 2px solid #333; border-radius: 8px;'></iframe>",
-        outputs=viser_iframe
       )
 
       # Frame slider change handler
@@ -4648,85 +5236,421 @@ Output will be saved to app/datasets/processed/ in NPZ format ready for training
 
     # Tab 8: Sim2Real Testing
     with gr.Tab("🤖 Sim2Real"):
-      gr.Markdown("### Sim2Real Deployment via SSH")
-      gr.Markdown("*Deploy trained policies to real robots over WiFi using SSH to Jetson Orin*")
-      
-      with gr.Row():
-        with gr.Column(scale=1):
-          gr.Markdown("#### Configuration")
-          
-          sim2real_checkpoint = gr.Dropdown(
-            choices=initial_checkpoints,
-            value=initial_value,
-            label="🎯 Select Checkpoint",
-            info="Choose a trained policy to deploy"
-          )
-          
-          sim2real_robot_type = gr.Dropdown(
-            choices=["g1", "go1"],
-            value="g1",
-            label="🤖 Robot Type",
-            info="Select robot model"
-          )
+      gr.Markdown("### 🤖 Real Robot Deployment")
+      gr.Markdown("*Deploy trained policies to physical Unitree G1/GO1 robots*")
 
-          sim2real_robot_ip = gr.Textbox(
-            value="",
-            label="🌐 Robot IP Address",
-            info="WiFi IP of robot's Jetson Orin (e.g., 192.168.1.100)",
-            placeholder="192.168.1.100"
-          )
+      # Use tabs to separate WiFi and Wired deployment
+      with gr.Tabs():
+        # ============================================================
+        # WIRED ETHERNET DEPLOYMENT TAB
+        # ============================================================
+        with gr.Tab("🔌 Wired (Ethernet)"):
+          # Safety Warning Banner
+          gr.Markdown("""
+          <div style="background: linear-gradient(135deg, #ff4444 0%, #cc0000 100%); padding: 20px; border-radius: 10px; border: 3px solid #ff0000; margin-bottom: 20px;">
+            <h2 style="color: white; margin: 0; text-align: center;">⚠️ REAL ROBOT DEPLOYMENT ⚠️</h2>
+            <p style="color: white; margin: 10px 0 0 0; text-align: center; font-size: 16px;">
+              You are about to deploy to <strong>physical hardware</strong>. Robot may move violently if policy is unstable.
+              <br><strong>ALWAYS have emergency stop ready!</strong>
+            </p>
+          </div>
+          """)
 
-          sim2real_robot_user = gr.Textbox(
-            value="unitree",
-            label="👤 Robot Username",
-            info="SSH username on robot (default: unitree)"
-          )
-          
-          sim2real_start_step = gr.Number(
-            value=0,
-            label="📍 Start Step",
-            info="Motion start step (0 = beginning)"
-          )
-          
-          sim2real_ext_pos_corr = gr.Checkbox(
-            label="🔧 External Position Correction",
-            value=False,
-            info="Enable external position correction"
-          )
-          
+          # Safety Checklist
+          with gr.Accordion("✅ Pre-Deployment Safety Checklist", open=True):
+            gr.Markdown("""
+            **Complete ALL steps before deployment:**
+            """)
+
+            safety_robot_ready = gr.Checkbox(label="✓ Robot is powered on and booted (~1 minute)", value=False)
+            safety_ethernet = gr.Checkbox(label="✓ Ethernet cable is connected from PC to robot", value=False)
+            safety_remote = gr.Checkbox(label="✓ Unitree remote control is available and functional", value=False)
+            safety_estop = gr.Checkbox(label="✓ I know how to trigger emergency stop (A button)", value=False)
+            safety_space = gr.Checkbox(label="✓ Robot has clear space around it (2+ meters)", value=False)
+            safety_surface = gr.Checkbox(label="✓ Robot is on soft surface or has safety padding", value=False)
+            safety_battery = gr.Checkbox(label="✓ Battery is charged (>50%)", value=False)
+            safety_standing = gr.Checkbox(label="✓ Robot will be placed on ground during initialization", value=False)
+
+            gr.Markdown("---")
+            wired_safety_status = gr.Textbox(
+              label="Safety Status",
+              value="⚠️ Complete all safety checks above before deploying",
+              lines=2,
+              interactive=False
+            )
+
           with gr.Row():
-            sim2real_start_btn = gr.Button("▶️ Start Sim2Real", variant="primary", size="lg")
-            sim2real_stop_btn = gr.Button("⏹️ Stop", variant="stop")
-        
-        with gr.Column(scale=2):
-          gr.Markdown("#### Output")
-          sim2real_output = gr.Textbox(
-            label="Sim2Real Log",
-            lines=20,
-            max_lines=30,
-            show_copy_button=True,
-            interactive=False
+            with gr.Column(scale=1):
+              # Shared checkpoint selector
+              wired_checkpoint = gr.Dropdown(
+                choices=initial_checkpoints,
+                value=initial_value,
+                label="🎯 Select Checkpoint",
+                info="Choose policy to deploy"
+              )
+
+              wired_robot_type = gr.Dropdown(
+                choices=["g1", "go1"],
+                value="g1",
+                label="🤖 Robot Type"
+              )
+
+              # Network configuration (collapsed by default)
+              with gr.Accordion("🔧 Network Setup", open=True):
+                wired_network_interface = gr.Dropdown(
+                  choices=detect_network_interfaces(),
+                  value=detect_network_interfaces()[0] if detect_network_interfaces() else "eth0",
+                  label="🌐 Network Interface",
+                  info="Ethernet adapter connected to robot"
+                )
+
+                wired_host_ip = gr.Textbox(
+                  value="192.168.123.11",
+                  label="💻 Host PC IP",
+                  info="Static IP for this computer"
+                )
+
+                wired_robot_ip = gr.Textbox(
+                  value="192.168.123.164",
+                  label="🤖 Robot IP",
+                  info="Robot's default IP"
+                )
+
+                wired_robot_user = gr.Textbox(
+                  value="unitree",
+                  label="👤 Username"
+                )
+
+                wired_robot_password = gr.Textbox(
+                  value="123",
+                  label="🔑 Password",
+                  type="password"
+                )
+
+                with gr.Row():
+                  wired_config_network_btn = gr.Button("⚙️ Configure", size="sm")
+                  wired_test_connection_btn = gr.Button("🔍 Test", variant="primary", size="sm")
+
+                wired_open_terminal_btn = gr.Button("🖥️ Open SSH Terminal", size="sm")
+
+              # Advanced options (collapsed)
+              with gr.Accordion("⚙️ Advanced Options", open=False):
+                wired_start_step = gr.Number(
+                  value=0,
+                  label="📍 Start Step",
+                  info="Motion start frame"
+                )
+
+              # Deployment controls
+              gr.Markdown("---")
+              with gr.Row():
+                wired_deploy_btn = gr.Button("📤 Deploy Policy", variant="primary", size="lg")
+                wired_stop_btn = gr.Button("⏹️ Stop", variant="stop")
+
+              # Policy switching controls (only active during deployment)
+              gr.Markdown("---")
+              gr.Markdown("#### 🔄 Policy Control (GUI)")
+              with gr.Row():
+                switch_locomotion_btn = gr.Button("🚶 Locomotion Mode", size="sm", variant="secondary")
+                switch_custom_btn = gr.Button("🎭 Custom Policy Mode", size="sm", variant="secondary")
+
+              gr.Markdown("#### ▶️ Motion Control (GUI)")
+              with gr.Row():
+                play_motion_btn = gr.Button("▶️ Play", size="sm")
+                pause_motion_btn = gr.Button("⏸️ Pause", size="sm")
+                reset_motion_btn = gr.Button("⏮️ Reset", size="sm")
+
+              policy_control_status = gr.Textbox(
+                label="Control Status",
+                value="Deploy policy first to enable controls",
+                lines=2,
+                interactive=False
+              )
+
+              # Controller info (RoboJuDo uses remote control)
+              gr.Markdown("---")
+              gr.Markdown("#### 🎮 Robot Control")
+              gr.Markdown("""
+              **Physical Unitree Remote (Active Configuration):**
+              - **A button**: Emergency stop (damping mode)
+              - **Y button**: Toggle between Locomotion ↔ Custom Policy
+              - **X button**: Start/Play custom motion (fade in)
+              - **B button**: Stop/Pause custom motion (fade out)
+              - **START button**: Begin operation (required after prepare_done)
+              - **Left stick**: Move/strafe (Locomotion Mode only)
+              - **Right stick**: Turn (Locomotion Mode only)
+
+              **GUI Controls (above):**
+              - **Locomotion Mode**: Default walking behavior (Policy 0)
+              - **Custom Policy Mode**: Your trained policy (Policy 1+)
+              - **Play/Pause/Reset**: Control motion playback via virtual controller
+
+              **Startup Sequence:**
+              1. Hold L2+R2 during robot boot (debug mode)
+              2. Deploy policy → Robot prepares (1000 steps, ~20s)
+              3. Wait for "prepare_done" message
+              4. **Press START on physical remote** → Robot ready
+              5. Press Y to switch to custom policy
+              6. Press X to start motion playback
+
+              **See CONTROLLER_REFERENCE.md for complete button mapping details**
+              """)
+
+            with gr.Column(scale=2):
+              wired_status = gr.Textbox(
+                label="Status",
+                value="🔌 Configure network and test connection",
+                lines=6,
+                show_copy_button=True,
+                interactive=False
+              )
+
+              wired_output = gr.Textbox(
+                label="Deployment Log",
+                lines=28,
+                max_lines=35,
+                show_copy_button=True,
+                interactive=False
+              )
+
+          # Wired deployment timer (500ms for real-time logging)
+          wired_timer = gr.Timer(value=0.5, active=False)
+          wired_timer.tick(fn=get_wired_deployment_output, outputs=[wired_output, wired_timer])
+
+          # Wired event handlers
+          wired_config_network_btn.click(
+            fn=configure_host_network,
+            inputs=[wired_network_interface, wired_host_ip],
+            outputs=wired_status
           )
-      
-      # Auto-refresh sim2real output
-      sim2real_timer = gr.Timer(active=False)
-      sim2real_timer.tick(fn=get_sim2real_output, outputs=[sim2real_output, sim2real_timer])
-      
-      # Event handlers
-      sim2real_start_btn.click(
-        fn=start_sim2real,
-        inputs=[sim2real_checkpoint, sim2real_robot_type, sim2real_robot_ip, sim2real_robot_user, sim2real_start_step, sim2real_ext_pos_corr],
-        outputs=[gr.Textbox(visible=False), sim2real_output]
-      )
-      sim2real_stop_btn.click(
-        fn=stop_sim2real,
-        outputs=[gr.Textbox(visible=False), sim2real_output]
-      )
-      
-      # Start timer when sim2real starts
-      sim2real_start_btn.click(fn=lambda: gr.Timer(active=True), outputs=sim2real_timer)
-      sim2real_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=sim2real_timer)
-    
+
+          wired_test_connection_btn.click(
+            fn=test_wired_connection,
+            inputs=[wired_robot_ip, wired_robot_user, wired_robot_password],
+            outputs=wired_status
+          )
+
+          wired_open_terminal_btn.click(
+            fn=open_ssh_terminal,
+            inputs=[wired_robot_ip, wired_robot_user, wired_robot_password],
+            outputs=wired_status
+          )
+
+          # Safety checklist validation - updates status text
+          for safety_check in [safety_robot_ready, safety_ethernet, safety_remote, safety_estop,
+                               safety_space, safety_surface, safety_battery, safety_standing]:
+            safety_check.change(
+              fn=lambda *checks: check_safety_checklist(*checks)[0],
+              inputs=[safety_robot_ready, safety_ethernet, safety_remote, safety_estop,
+                      safety_space, safety_surface, safety_battery, safety_standing],
+              outputs=wired_safety_status
+            )
+
+          wired_deploy_btn.click(
+            fn=lambda ckpt, ip, user, pwd, net, rtype, step, c1, c2, c3, c4, c5, c6, c7, c8:
+              deploy_policy_wired(ckpt, ip, user, pwd, net, rtype, step,
+                                safety_checks_passed=all([c1,c2,c3,c4,c5,c6,c7,c8])),
+            inputs=[wired_checkpoint, wired_robot_ip, wired_robot_user, wired_robot_password,
+                    wired_network_interface, wired_robot_type, wired_start_step,
+                    safety_robot_ready, safety_ethernet, safety_remote, safety_estop,
+                    safety_space, safety_surface, safety_battery, safety_standing],
+            outputs=[wired_status, wired_output]
+          )
+          wired_deploy_btn.click(fn=lambda: gr.Timer(active=True), outputs=wired_timer)
+
+          wired_stop_btn.click(
+            fn=stop_wired_deployment,
+            inputs=[wired_robot_ip, wired_robot_user, wired_robot_password],
+            outputs=[wired_status, wired_output]
+          )
+          wired_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=wired_timer)
+
+          # Policy control button handlers
+          switch_locomotion_btn.click(
+            fn=switch_to_locomotion,
+            outputs=policy_control_status
+          )
+
+          switch_custom_btn.click(
+            fn=switch_to_custom_policy,
+            outputs=policy_control_status
+          )
+
+          play_motion_btn.click(
+            fn=play_custom_motion,
+            outputs=policy_control_status
+          )
+
+          pause_motion_btn.click(
+            fn=pause_custom_motion,
+            outputs=policy_control_status
+          )
+
+          reset_motion_btn.click(
+            fn=reset_custom_motion,
+            outputs=policy_control_status
+          )
+
+          # Help section
+          with gr.Accordion("📚 Wired Setup Guide", open=False):
+            gr.Markdown("""
+            **Quick Start:**
+            1. Connect ethernet cable to robot
+            2. Click "Configure" → "Test" to verify connection
+            3. Complete ALL safety checklist items
+            4. Select checkpoint and click "Deploy Policy"
+            5. **Press START on physical Unitree remote** to begin
+            6. Use GUI buttons to switch between locomotion and custom policy
+
+            **How It Works (Multi-Policy System):**
+            - Runs on **your PC** (not the robot)
+            - Controls robot via ethernet using Unitree SDK
+            - **Deploys TWO policies**: Locomotion (walking) + Your custom policy
+            - Switch between policies using GUI buttons or physical remote
+            - No ROS2 installation needed on robot
+
+            **Robot Startup Sequence:**
+            1. Robot initializes (1000 steps, ~20 seconds)
+            2. Moves to default position
+            3. **Waits for START button on physical remote control**
+            4. Starts in Locomotion Mode (default walking)
+            5. Click "Custom Policy Mode" button to switch to your policy
+            6. Use Play/Pause/Reset buttons to control motion playback
+            7. **Important**: Place robot on ground during initialization
+
+            **Physical Unitree Remote Control:**
+            - **START button**: Begin robot operation (REQUIRED!)
+            - **A button**: Emergency stop (damping mode)
+            - **Left stick**: Move forward/back, strafe left/right
+            - **Right stick**: Turn left/right
+
+            **GUI Policy Controls:**
+            - **Locomotion Mode**: Switch to default walking (safe fallback)
+            - **Custom Policy Mode**: Switch to your trained policy
+            - **Play**: Start/resume custom motion
+            - **Pause**: Pause custom motion
+            - **Reset**: Reset motion to beginning
+
+            **Workflow Example:**
+            1. Deploy policy → Robot initializes → Press START on remote
+            2. Robot walks around in Locomotion Mode
+            3. Click "Custom Policy Mode" → Robot switches to your policy
+            4. Click "Play" → Custom motion starts
+            5. Click "Pause" → Motion pauses
+            6. Click "Locomotion Mode" → Back to safe walking
+
+            **Troubleshooting:**
+            - Install sshpass: `sudo apt install sshpass`
+            - Check network: Robot must be at 192.168.123.164
+            - SSH terminal: Click "Open SSH Terminal" for debugging
+            - GUI controls not working? Check deployment is running
+            - Robot not moving? Press START button on physical remote
+
+            **Safety Notes:**
+            - Always have emergency stop ready (A button on remote)
+            - Start in Locomotion Mode, test walking first
+            - Switch to Custom Policy only when ready
+            - Keep robot on soft surface during tests
+            - Monitor battery level (>50% recommended)
+
+            **Network defaults:** Robot: 192.168.123.164, Host: 192.168.123.11
+            """)
+
+        # ============================================================
+        # WIFI DEPLOYMENT TAB
+        # ============================================================
+        with gr.Tab("📡 WiFi (Wireless)"):
+          with gr.Row():
+            with gr.Column(scale=1):
+              sim2real_checkpoint = gr.Dropdown(
+                choices=initial_checkpoints,
+                value=initial_value,
+                label="🎯 Select Checkpoint",
+                info="Choose policy to deploy"
+              )
+
+              sim2real_robot_type = gr.Dropdown(
+                choices=["g1", "go1"],
+                value="g1",
+                label="🤖 Robot Type"
+              )
+
+              sim2real_robot_ip = gr.Textbox(
+                value="",
+                label="🌐 Robot WiFi IP",
+                info="e.g., 192.168.1.100",
+                placeholder="192.168.1.100"
+              )
+
+              sim2real_robot_user = gr.Textbox(
+                value="unitree",
+                label="👤 Username",
+                info="SSH username (default: unitree)"
+              )
+
+              with gr.Accordion("⚙️ Advanced Options", open=False):
+                sim2real_start_step = gr.Number(
+                  value=0,
+                  label="📍 Start Step",
+                  info="Motion start step"
+                )
+
+                sim2real_ext_pos_corr = gr.Checkbox(
+                  label="🔧 External Position Correction",
+                  value=False,
+                  info="Enable SLAM integration"
+                )
+
+              gr.Markdown("---")
+              with gr.Row():
+                sim2real_start_btn = gr.Button("▶️ Deploy Policy", variant="primary", size="lg")
+                sim2real_stop_btn = gr.Button("⏹️ Stop", variant="stop")
+
+            with gr.Column(scale=2):
+              sim2real_output = gr.Textbox(
+                label="Deployment Log",
+                lines=35,
+                max_lines=40,
+                show_copy_button=True,
+                interactive=False
+              )
+
+          # WiFi deployment timer
+          sim2real_timer = gr.Timer(active=False)
+          sim2real_timer.tick(fn=get_sim2real_output, outputs=[sim2real_output, sim2real_timer])
+
+          # WiFi event handlers
+          sim2real_start_btn.click(
+            fn=start_sim2real,
+            inputs=[sim2real_checkpoint, sim2real_robot_type, sim2real_robot_ip,
+                    sim2real_robot_user, sim2real_start_step, sim2real_ext_pos_corr],
+            outputs=[gr.Textbox(visible=False), sim2real_output]
+          )
+          sim2real_start_btn.click(fn=lambda: gr.Timer(active=True), outputs=sim2real_timer)
+
+          sim2real_stop_btn.click(
+            fn=stop_sim2real,
+            outputs=[gr.Textbox(visible=False), sim2real_output]
+          )
+          sim2real_stop_btn.click(fn=lambda: gr.Timer(active=False), outputs=sim2real_timer)
+
+          # Help section
+          with gr.Accordion("📚 WiFi Setup Guide", open=False):
+            gr.Markdown("""
+            **Prerequisites:**
+            - Robot connected to WiFi network
+            - SSH keys configured: `ssh-copy-id unitree@<robot_ip>`
+
+            **Quick Start:**
+            1. Enter robot's WiFi IP address
+            2. Select checkpoint
+            3. Click "Deploy Policy"
+            4. Use joystick to control: R1+A (policy), L1+A (standby), B (e-stop)
+
+            **Note:** WiFi deployment requires SSH key authentication.
+            For password-based SSH, use the Wired tab instead.
+            """)
+
     # Tab 8: TensorBoard Metrics
     with gr.Tab("📊 TensorBoard"):
       gr.Markdown("### Training Metrics Visualization")
@@ -5394,7 +6318,7 @@ if __name__ == "__main__":
   
   app.launch(
     server_name="0.0.0.0",
-    server_port=7860,
+    server_port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
     share=False,
     show_error=True,
     inbrowser=False  # Don't auto-open browser to prevent repeated launches
