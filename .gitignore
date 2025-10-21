@@ -14,7 +14,6 @@ motions/
 artifacts/
 .venv/
 render_robots.py
-app/datasets/LAFAN1_Retargeting_Dataset/
 app/datasets/processed/
 *.tar.gz
 *.gz
