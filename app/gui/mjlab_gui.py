@@ -61,7 +61,7 @@ DEPENDENCIES:
 USAGE:
 ------
 Launch from project root:
-  cd /home/mitch/Repositories/mjlab
+  cd /path/to/mjlab
   uv run --with gradio python app/gui/mjlab_gui.py
 
 Access at: http://localhost:7860
@@ -3137,7 +3137,7 @@ Review and check each safety item carefully.
     # Step 3: Create RoboJuDo config
     status.append("\n⚙️  Step 3: Creating RoboJuDo configuration...")
 
-    robojudo_dir = Path("/home/mitch/Repositories/mjlab/external/RoboJuDo")
+    robojudo_dir = Path(__file__).parent.parent.parent / "external" / "RoboJuDo"
     config_template = f"""
 from robojudo.config import cfg_registry
 from robojudo.config.g1.g1_cfg import g1_real
@@ -3218,7 +3218,15 @@ class g1_gui_deploy(RlMultiPolicyPipelineCfg):
     env['PYTHONDONTWRITEBYTECODE'] = '1'  # Prevent .pyc files
     env['PYTHONUNBUFFERED'] = '1'  # Force unbuffered output
     # Add cyclonedds paths for runtime
-    env['LD_LIBRARY_PATH'] = "/home/mitch/cyclonedds/install/lib:" + env.get('LD_LIBRARY_PATH', '')
+    # Add cyclonedds paths if they exist (user-specific installation)
+    cyclonedds_paths = [
+        Path.home() / "cyclonedds" / "install" / "lib",
+        Path("/opt/cyclonedds/lib"),
+        Path("/usr/local/lib/cyclonedds"),
+    ]
+    cyclonedds_lib = next((str(p) for p in cyclonedds_paths if p.exists()), None)
+    if cyclonedds_lib:
+        env['LD_LIBRARY_PATH'] = f"{cyclonedds_lib}:" + env.get('LD_LIBRARY_PATH', '')
 
     # Run in background
     wired_deployment_manager.run_command(robojudo_cmd, env=env)

@@ -9,6 +9,16 @@
 
 ---
 
+## 📥 New to mjlab? Installation Guides
+
+- **🚀 [Quick Start](QUICKSTART.md)** - Get running in 5 minutes
+- **🔧 [Installation Guide](INSTALL.md)** - Complete step-by-step setup
+- **💻 [System Requirements](SYSTEM_REQUIREMENTS.md)** - Hardware specs & compatibility
+
+**Already installed?** Continue below ↓
+
+---
+
 ## 🚀 Quick Start
 
 ### Launch the Training Studio

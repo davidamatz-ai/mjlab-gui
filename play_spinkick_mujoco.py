@@ -7,9 +7,11 @@ import mujoco.viewer
 import pandas as pd
 import numpy as np
 
-# Paths
-CSV_PATH = "/home/mitch/Repositories/mjlab/app/datasets/segmented_motions/spinkick_safe_motion.csv"
-MODEL_PATH = "/home/mitch/Repositories/mjlab/external/RoboJuDo/assets/robots/g1/g1_29dof_rev_1_0.xml"
+# Paths (relative to script location)
+from pathlib import Path
+SCRIPT_DIR = Path(__file__).parent
+CSV_PATH = SCRIPT_DIR / "app/datasets/segmented_motions/spinkick_safe_motion.csv"
+MODEL_PATH = SCRIPT_DIR / "external/RoboJuDo/assets/robots/g1/g1_29dof_rev_1_0.xml"
 
 print("=" * 80)
 print("🤖 Spinkick MuJoCo Playback")
