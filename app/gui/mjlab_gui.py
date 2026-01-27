@@ -1957,6 +1957,631 @@ def get_zed_capture_output():
   """Get ZED capture output."""
   return capture_manager.get_output()
 
+
+# ============================================================================
+# ZED Live Capture Functions (with Viser Preview)
+# ============================================================================
+
+zed_live_manager = ProcessManager()
+
+def get_zed_preview_iframe(port=8084):
+  """Return iframe HTML for ZED Viser preview."""
+  return f'''<iframe
+    src="http://localhost:{port}"
+    style="width:100%;height:500px;border:2px solid #4CAF50;border-radius:8px;background:#1a1a1a;"
+    title="ZED Body Tracking Preview"
+  ></iframe>'''
+
+def get_zed_preview_placeholder():
+  """Return placeholder HTML when preview is not active."""
+  return '''<div style="width:100%;height:500px;border:2px solid #333;border-radius:8px;background:#1a1a1a;display:flex;align-items:center;justify-content:center;color:#888;font-family:Arial,sans-serif;flex-direction:column;">
+    <div style="font-size:48px;margin-bottom:16px;">📷</div>
+    <div style="font-size:18px;margin-bottom:8px;">ZED Body Tracking Preview</div>
+    <div style="font-size:14px;color:#666;">Click "Start Preview" or "Start Recording" to begin</div>
+  </div>'''
+
+def start_zed_live_preview(resolution, fps, tracking_model, preview_port):
+  """Start ZED live preview without recording."""
+  # Check SDK
+  sdk_installed, message = check_zed_sdk_installed()
+  if not sdk_installed:
+    return f"""{message}
+
+Installation Instructions:
+1. Download ZED SDK 5.0 from https://www.stereolabs.com/developers/release/
+2. Install ZED SDK for Linux
+3. Install Python bindings: python3 -m pip install pyzed
+
+After installation, restart the GUI and try again.
+""", get_zed_preview_placeholder()
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/capture_zed_realtime.py",
+    "--resolution", resolution,
+    "--fps", str(fps),
+    "--tracking-model", tracking_model,
+    "--preview-port", str(preview_port),
+    "--preview-only"
+  ]
+
+  zed_live_manager.run_command(cmd)
+
+  # Give server time to start
+  import time
+  time.sleep(2)
+
+  return f"""▶️ **ZED Live Preview Started**
+
+🎯 **Settings:**
+- Resolution: {resolution}
+- FPS: {fps}
+- Tracking Model: {tracking_model}
+- Preview Port: {preview_port}
+
+📷 Camera initialized and tracking active.
+
+Open preview in new tab: http://localhost:{preview_port}
+
+**Instructions:**
+1. Stand 2-3 meters from the camera
+2. Keep your full body visible
+3. Move slowly for best tracking
+
+Press "Stop" to end preview.
+""", get_zed_preview_iframe(preview_port)
+
+def start_zed_live_recording(resolution, fps, tracking_model, preview_port, output_name, duration):
+  """Start ZED live capture with recording."""
+  # Check SDK
+  sdk_installed, message = check_zed_sdk_installed()
+  if not sdk_installed:
+    return f"""{message}
+
+Installation Instructions:
+1. Download ZED SDK 5.0 from https://www.stereolabs.com/developers/release/
+2. Install ZED SDK for Linux
+3. Install Python bindings: python3 -m pip install pyzed
+
+After installation, restart the GUI and try again.
+""", get_zed_preview_placeholder()
+
+  # Create safe output name
+  safe_name = output_name.replace(" ", "_").replace("/", "_")
+  if not safe_name:
+    safe_name = "zed_capture"
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/capture_zed_realtime.py",
+    "--resolution", resolution,
+    "--fps", str(fps),
+    "--tracking-model", tracking_model,
+    "--preview-port", str(preview_port),
+    "--output", safe_name,
+  ]
+
+  if duration > 0:
+    cmd.extend(["--duration", str(duration)])
+
+  zed_live_manager.run_command(cmd)
+
+  # Give server time to start
+  import time
+  time.sleep(2)
+
+  duration_str = f"{duration}s" if duration > 0 else "until stopped"
+
+  return f"""🔴 **ZED Recording Started**
+
+🎯 **Settings:**
+- Resolution: {resolution}
+- FPS: {fps}
+- Tracking Model: {tracking_model}
+- Output: app/datasets/zed/{safe_name}_*.pkl
+- Duration: {duration_str}
+
+📷 Camera tracking active and recording.
+
+📁 Recording will save to: `app/datasets/zed/`
+
+**Instructions:**
+1. Stand 2-3 meters from the camera
+2. Perform your motion
+3. Keep full body visible
+
+Press "Stop Recording" to end and save.
+""", get_zed_preview_iframe(preview_port)
+
+def stop_zed_live_capture():
+  """Stop ZED live preview or recording."""
+  zed_live_manager.stop()
+  return """⏹️ **Capture Stopped**
+
+If recording was active, the PKL file has been saved to:
+`app/datasets/zed/`
+
+**Next Steps:**
+1. Use the PKL file directly for training, or
+2. Convert to CSV format in Motion Processing tab
+
+The PKL format is compatible with the MOVIN workflow.
+""", get_zed_preview_placeholder()
+
+def get_zed_live_output():
+  """Get streaming ZED live capture log output."""
+  return zed_live_manager.get_all_output()
+
+def list_zed_pkl_files():
+  """List available ZED PKL files."""
+  pkl_files = []
+
+  search_paths = [
+    Path("app/datasets/zed"),
+    Path("app/datasets/processed"),
+  ]
+
+  for search_path in search_paths:
+    if search_path.exists():
+      for pkl_file in search_path.glob("*.pkl"):
+        try:
+          import pickle
+          with open(pkl_file, 'rb') as f:
+            data = pickle.load(f)
+          # Check for ZED format (has skeleton_data) or MOVIN format
+          if 'skeleton_data' in data or all(k in data for k in ['root_pos', 'root_rot', 'dof_pos']):
+            pkl_files.append(str(pkl_file))
+        except:
+          pass
+
+  if not pkl_files:
+    return ["No ZED PKL files found"]
+
+  return sorted(pkl_files, key=lambda x: Path(x).stat().st_mtime, reverse=True)
+
+def get_zed_pkl_info(pkl_path):
+  """Get information about a ZED PKL file."""
+  if not pkl_path or pkl_path == "No ZED PKL files found":
+    return "Select a PKL file to view its information."
+
+  try:
+    import pickle
+    import numpy as np
+
+    with open(pkl_path, 'rb') as f:
+      data = pickle.load(f)
+
+    fps = data.get('fps', 'unknown')
+    num_frames = len(data['root_pos'])
+    duration = num_frames / fps if isinstance(fps, (int, float)) else 'unknown'
+
+    metadata = data.get('metadata', {})
+    source = metadata.get('source', 'unknown')
+    resolution = metadata.get('resolution', 'N/A')
+    tracking_model = metadata.get('tracking_model', 'N/A')
+
+    has_skeleton = 'skeleton_data' in data
+
+    info = f"""📁 **File:** {Path(pkl_path).name}
+📂 **Path:** {pkl_path}
+
+📊 **Motion Data:**
+- **Frames:** {num_frames:,}
+- **FPS:** {fps}
+- **Duration:** {duration:.2f}s
+
+📷 **Capture Info:**
+- **Source:** {source}
+- **Resolution:** {resolution}
+- **Tracking:** {tracking_model}
+- **Skeleton Data:** {'Yes' if has_skeleton else 'No'}
+
+✅ **Status:** Valid PKL format - Ready for use!
+"""
+    return info
+  except Exception as e:
+    return f"❌ Error reading PKL file: {e}"
+
+
+# ============================================================================
+# MOVIN 3D Motion Capture Functions
+# ============================================================================
+
+movin_manager = ProcessManager()
+
+def list_movin_pkl_files():
+  """List available MOVIN PKL files from various locations."""
+  pkl_files = []
+
+  # Search locations for MOVIN PKL files
+  search_paths = [
+    Path.home() / "ros2_ws/install/motion_player/share/motion_player/data",
+    Path.home() / "ros2_ws/src/Motion-Player-ROS/data",
+    Path.home() / "Motion-Player-ROS/data",
+    Path("app/datasets/movin"),
+    Path("/tmp"),
+  ]
+
+  for search_path in search_paths:
+    if search_path.exists():
+      for pkl_file in search_path.glob("*.pkl"):
+        # Verify it's a MOVIN-format PKL (has required keys)
+        try:
+          import pickle
+          with open(pkl_file, 'rb') as f:
+            data = pickle.load(f)
+          if all(k in data for k in ['root_pos', 'root_rot', 'dof_pos']):
+            pkl_files.append(str(pkl_file))
+        except:
+          pass
+
+  if not pkl_files:
+    return ["No MOVIN PKL files found"]
+
+  return sorted(pkl_files)
+
+def get_movin_pkl_info(pkl_path):
+  """Get information about a MOVIN PKL file."""
+  if not pkl_path or pkl_path == "No MOVIN PKL files found":
+    return "Select a PKL file to view its information."
+
+  try:
+    import pickle
+    import numpy as np
+
+    with open(pkl_path, 'rb') as f:
+      data = pickle.load(f)
+
+    fps = data.get('fps', 'unknown')
+    num_frames = len(data['root_pos'])
+    duration = num_frames / fps if isinstance(fps, (int, float)) else 'unknown'
+    num_dofs = data['dof_pos'].shape[1]
+
+    # Get additional keys
+    extra_keys = [k for k in data.keys() if k not in ['fps', 'root_pos', 'root_rot', 'dof_pos']]
+
+    info = f"""📁 **File:** {Path(pkl_path).name}
+📂 **Path:** {pkl_path}
+
+📊 **Motion Data:**
+- **Frames:** {num_frames:,}
+- **FPS:** {fps}
+- **Duration:** {duration:.2f}s
+- **DOFs:** {num_dofs}
+
+📐 **Data Shapes:**
+- root_pos: {data['root_pos'].shape}
+- root_rot: {data['root_rot'].shape}
+- dof_pos: {data['dof_pos'].shape}
+
+🔑 **Extra Keys:** {', '.join(extra_keys) if extra_keys else 'None'}
+
+✅ **Status:** Valid MOVIN PKL format - Ready for conversion!
+"""
+    return info
+  except Exception as e:
+    return f"❌ Error reading PKL file: {e}"
+
+def convert_movin_pkl_to_csv(pkl_path, output_name):
+  """Convert MOVIN PKL to mjlab CSV format."""
+  if not pkl_path or pkl_path == "No MOVIN PKL files found":
+    return "❌ Please select a valid PKL file first.", ""
+
+  try:
+    import pickle
+    import numpy as np
+    from datetime import datetime
+
+    # Load PKL
+    with open(pkl_path, 'rb') as f:
+      data = pickle.load(f)
+
+    # Extract data
+    root_pos = data['root_pos']
+    root_rot = data['root_rot']
+    dof_pos = data['dof_pos']
+    fps = data.get('fps', 60)
+
+    # Combine: root_pos (3) + root_rot (4) + dof_pos (29) = 36 columns
+    csv_data = np.concatenate([root_pos, root_rot, dof_pos], axis=1)
+
+    # Create output path
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    safe_name = output_name.replace(" ", "_").replace("/", "_")
+    output_dir = Path("app/datasets/movin")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = output_dir / f"{safe_name}_{timestamp}.csv"
+
+    # Save CSV
+    np.savetxt(csv_path, csv_data, delimiter=',', fmt='%.6f')
+
+    status = f"""✅ **Conversion Successful!**
+
+📥 **Input:** {Path(pkl_path).name}
+📤 **Output:** {csv_path}
+
+📊 **Data:**
+- Frames: {len(csv_data):,}
+- Columns: {csv_data.shape[1]}
+- FPS: {fps}
+- Duration: {len(csv_data)/fps:.2f}s
+
+🚀 **Next Steps:**
+1. Go to **Motion Imitation** tab
+2. Select **Step 1: Process Motion Data**
+3. Browse to: `{csv_path}`
+4. Click **Process Motion** to create NPZ
+5. Then train your policy in Step 2!
+"""
+
+    log = f"""MOVIN PKL to CSV Conversion
+{'='*50}
+Input:  {pkl_path}
+Output: {csv_path}
+
+Data shapes:
+  root_pos: {root_pos.shape}
+  root_rot: {root_rot.shape}
+  dof_pos:  {dof_pos.shape}
+
+Combined CSV: {csv_data.shape}
+
+Saved {len(csv_data)} frames to {csv_path}
+{'='*50}
+Conversion complete!
+"""
+    return status, log
+
+  except Exception as e:
+    import traceback
+    return f"❌ Conversion failed: {e}", traceback.format_exc()
+
+def list_movin_csv_files():
+  """List converted MOVIN CSV files."""
+  csv_dir = Path("app/datasets/movin")
+  if not csv_dir.exists():
+    return ["No converted CSV files yet"]
+
+  csv_files = list(csv_dir.glob("*.csv"))
+  if not csv_files:
+    return ["No converted CSV files yet"]
+
+  return [str(f) for f in sorted(csv_files, key=lambda x: x.stat().st_mtime, reverse=True)]
+
+
+# ============================================================================
+# MOVIN 3D Live Capture Functions
+# ============================================================================
+
+movin_capture_manager = ProcessManager()
+
+def check_movin_sdk_installed():
+  """Check if movin_sdk_python is installed."""
+  try:
+    from movin_sdk_python.mocap_receiver import MocapReceiver
+    from movin_sdk_python.retargeter import Retargeter
+    return True, "✅ MOVIN SDK installed and ready"
+  except ImportError:
+    return False, "❌ movin_sdk_python not installed"
+
+def start_movin_preview(osc_port, human_height, preview_port):
+  """Start MOVIN preview without recording."""
+  # Check SDK
+  sdk_installed, message = check_movin_sdk_installed()
+  if not sdk_installed:
+    return f"""{message}
+
+Installation Instructions:
+1. Clone MOVIN-SDK-Python from GitHub
+2. Install: pip install -e /path/to/movin-sdk-python
+
+After installation, restart the GUI and try again.
+""", get_movin_preview_placeholder()
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/capture_movin_realtime.py",
+    "--port", str(osc_port),
+    "--human-height", str(human_height),
+    "--preview-port", str(preview_port),
+    "--preview-only"
+  ]
+
+  movin_capture_manager.run_command(cmd)
+
+  # Give server time to start
+  import time
+  time.sleep(1)
+
+  return f"""▶️ **MOVIN Preview Started**
+
+🎯 **Settings:**
+- OSC Port: {osc_port}
+- Human Height: {human_height}m
+- Preview Port: {preview_port}
+
+📡 Waiting for MOVIN data on UDP port {osc_port}...
+
+Open preview in new tab: http://localhost:{preview_port}
+
+To send data:
+1. Start MOVIN TRACIN software
+2. Configure OSC output to port {osc_port}
+3. Begin motion capture
+
+Press "Stop" to end preview.
+""", get_movin_preview_iframe(preview_port)
+
+def start_movin_recording(osc_port, human_height, preview_port, output_name, duration):
+  """Start MOVIN capture with recording."""
+  # Check SDK
+  sdk_installed, message = check_movin_sdk_installed()
+  if not sdk_installed:
+    return f"""{message}
+
+Installation Instructions:
+1. Clone MOVIN-SDK-Python from GitHub
+2. Install: pip install -e /path/to/movin-sdk-python
+
+After installation, restart the GUI and try again.
+""", get_movin_preview_placeholder()
+
+  # Create safe output name
+  safe_name = output_name.replace(" ", "_").replace("/", "_")
+  if not safe_name:
+    safe_name = "movin_capture"
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/capture_movin_realtime.py",
+    "--port", str(osc_port),
+    "--human-height", str(human_height),
+    "--preview-port", str(preview_port),
+    "--output", safe_name,
+  ]
+
+  if duration > 0:
+    cmd.extend(["--duration", str(duration)])
+
+  movin_capture_manager.run_command(cmd)
+
+  # Give server time to start
+  import time
+  time.sleep(1)
+
+  duration_str = f"{duration}s" if duration > 0 else "until stopped"
+
+  return f"""🔴 **MOVIN Recording Started**
+
+🎯 **Settings:**
+- OSC Port: {osc_port}
+- Human Height: {human_height}m
+- Preview Port: {preview_port}
+- Output: app/datasets/movin/{safe_name}_*.pkl
+- Duration: {duration_str}
+
+📡 Waiting for MOVIN data on UDP port {osc_port}...
+
+📁 Recording will save to: `app/datasets/movin/`
+
+To send data:
+1. Start MOVIN TRACIN software
+2. Configure OSC output to port {osc_port}
+3. Begin motion capture
+
+Press "Stop Recording" to end and save.
+""", get_movin_preview_iframe(preview_port)
+
+def stop_movin_capture():
+  """Stop MOVIN preview or recording."""
+  movin_capture_manager.stop()
+  return """⏹️ **Capture Stopped**
+
+If recording was active, the PKL file has been saved to:
+`app/datasets/movin/`
+
+**Next Steps:**
+1. Go to the **MOVIN 3D Import** tab
+2. Click **Refresh File List**
+3. Select your captured PKL file
+4. Convert to CSV for training!
+""", get_movin_preview_placeholder()
+
+def get_movin_capture_output():
+  """Get streaming capture log output."""
+  return movin_capture_manager.get_all_output()
+
+def get_movin_preview_iframe(port=8082):
+  """Return iframe HTML for Viser preview."""
+  return f'''<iframe
+    src="http://localhost:{port}"
+    style="width:100%;height:500px;border:2px solid #4CAF50;border-radius:8px;background:#1a1a1a;"
+    title="MOVIN 3D Preview"
+  ></iframe>'''
+
+def get_movin_preview_placeholder():
+  """Return placeholder HTML when preview is not active."""
+  return '''<div style="width:100%;height:500px;border:2px solid #333;border-radius:8px;background:#1a1a1a;display:flex;align-items:center;justify-content:center;color:#888;font-family:Arial,sans-serif;flex-direction:column;">
+    <div style="font-size:48px;margin-bottom:16px;">🎯</div>
+    <div style="font-size:18px;margin-bottom:8px;">MOVIN 3D Preview</div>
+    <div style="font-size:14px;color:#666;">Click "Start Preview" or "Start Recording" to begin</div>
+  </div>'''
+
+def preview_movin_pkl_file(pkl_path, preview_port):
+  """Launch Viser preview of existing PKL file."""
+  if not pkl_path or pkl_path == "No MOVIN PKL files found":
+    return "❌ Please select a valid PKL file first.", get_movin_preview_placeholder()
+
+  # Check if file exists
+  if not Path(pkl_path).exists():
+    return f"❌ File not found: {pkl_path}", get_movin_preview_placeholder()
+
+  # Build command
+  cmd = [
+    "uv", "run", "python", "app/scripts/movin_viser_preview.py",
+    "--pkl-file", pkl_path,
+    "--port", str(preview_port),
+    "--loop"
+  ]
+
+  movin_capture_manager.run_command(cmd)
+
+  # Give server time to start
+  import time
+  time.sleep(1)
+
+  return f"""▶️ **PKL Preview Started**
+
+📁 **File:** {Path(pkl_path).name}
+
+🌐 Open preview in new tab: http://localhost:{preview_port}
+
+The motion will loop continuously until stopped.
+
+Press "Stop Preview" to end.
+""", get_movin_preview_iframe(preview_port)
+
+def batch_convert_movin_pkls(pkl_paths_str):
+  """Convert multiple PKL files to CSV (newline-separated paths)."""
+  if not pkl_paths_str or pkl_paths_str.strip() == "":
+    return "❌ Please enter PKL file paths (one per line).", ""
+
+  pkl_paths = [p.strip() for p in pkl_paths_str.split('\n') if p.strip()]
+
+  if not pkl_paths:
+    return "❌ No valid file paths provided.", ""
+
+  results = []
+  success_count = 0
+  fail_count = 0
+
+  for pkl_path in pkl_paths:
+    if not Path(pkl_path).exists():
+      results.append(f"❌ Not found: {pkl_path}")
+      fail_count += 1
+      continue
+
+    # Use existing conversion function
+    base_name = Path(pkl_path).stem
+    status, log = convert_movin_pkl_to_csv(pkl_path, base_name)
+    if "✅" in status:
+      results.append(f"✅ Converted: {pkl_path}")
+      success_count += 1
+    else:
+      results.append(f"❌ Failed: {pkl_path}")
+      fail_count += 1
+
+  summary = f"""**Batch Conversion Complete**
+
+✅ Success: {success_count}
+❌ Failed: {fail_count}
+
+**Results:**
+"""
+
+  return summary + "\n".join(results), ""
+
+
 # ============================================================================
 # Checkpoint Comparison Functions
 # ============================================================================
@@ -3839,6 +4464,552 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
 
       **🤖 Built with GPU-accelerated MuJoCo Warp | 🚀 Complete train-to-deploy pipeline | 🎯 Supports Unitree G1 & Go1**
       """)
+
+    # Tab 2: Motion Capture (ZED + MOVIN) - First step in the workflow
+    with gr.Tab("📹 Motion Capture"):
+      gr.Markdown("### Capture & Import Motion Data")
+      gr.Markdown("*Multiple capture methods: Live camera or MOVIN 3D retargeted data*")
+
+      with gr.Tabs():
+        # Sub-tab: MOVIN 3D Live Capture (NEW)
+        with gr.Tab("🎯 MOVIN 3D Live Capture"):
+          gr.Markdown("### Real-time MOVIN 3D Motion Capture")
+          gr.Markdown("*Live OSC receiver with 3D preview and recording to PKL*")
+
+          with gr.Row():
+            with gr.Column(scale=1):
+              gr.Markdown("#### Connection Settings")
+
+              movin_osc_port = gr.Number(
+                label="OSC Port",
+                value=11235,
+                precision=0,
+                minimum=1024,
+                maximum=65535,
+                info="UDP port for MOVIN OSC data"
+              )
+
+              movin_human_height = gr.Slider(
+                label="Human Height (m)",
+                value=1.75,
+                minimum=1.4,
+                maximum=2.1,
+                step=0.01,
+                info="Height for motion scaling"
+              )
+
+              movin_preview_port = gr.Number(
+                label="Preview Port",
+                value=8082,
+                precision=0,
+                minimum=1024,
+                maximum=65535,
+                info="HTTP port for Viser 3D preview"
+              )
+
+              movin_live_status = gr.Markdown(
+                value="**Status:** Not started"
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Preview Controls")
+
+              with gr.Row():
+                movin_start_preview_btn = gr.Button("👁️ Start Preview", variant="secondary", size="lg")
+                movin_stop_preview_btn = gr.Button("⏹️ Stop", variant="stop")
+
+              gr.Markdown("---")
+              gr.Markdown("#### Recording Controls")
+
+              movin_live_output_name = gr.Textbox(
+                label="Output Name",
+                value="movin_capture",
+                placeholder="e.g., dance, walk, gesture",
+                info="Name for the recorded PKL file"
+              )
+
+              movin_live_duration = gr.Number(
+                label="Duration (seconds)",
+                value=0,
+                minimum=0,
+                maximum=600,
+                precision=0,
+                info="0 = record until stopped"
+              )
+
+              with gr.Row():
+                movin_start_recording_btn = gr.Button("🔴 Start Recording", variant="primary", size="lg")
+                movin_stop_recording_btn = gr.Button("⏹️ Stop Recording", variant="stop")
+
+            with gr.Column(scale=2):
+              gr.Markdown("#### Live 3D Preview")
+
+              movin_live_preview = gr.HTML(
+                value=get_movin_preview_placeholder()
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Capture Log")
+
+              movin_live_log = gr.Textbox(
+                label="Capture Output",
+                lines=10,
+                interactive=False,
+                show_copy_button=True
+              )
+
+              movin_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
+
+          gr.Markdown("""
+          ---
+          ### MOVIN 3D Live Capture Workflow
+
+          1. **Connect** MOVIN TRACIN hardware
+          2. **Configure** OSC output to the port above (default: 11235)
+          3. **Start Preview** to see real-time 3D robot visualization
+          4. **Start Recording** when ready to capture
+          5. **Stop Recording** to save PKL file
+          6. Go to **MOVIN 3D Import** tab to convert PKL to CSV
+
+          **Requirements:**
+          - MOVIN TRACIN LiDAR hardware
+          - movin_sdk_python installed
+          - Network connection between MOVIN and this machine
+          """)
+
+          # MOVIN Live Capture Event handlers
+          movin_start_preview_btn.click(
+            fn=start_movin_preview,
+            inputs=[movin_osc_port, movin_human_height, movin_preview_port],
+            outputs=[movin_live_status, movin_live_preview]
+          )
+
+          movin_stop_preview_btn.click(
+            fn=stop_movin_capture,
+            outputs=[movin_live_status, movin_live_preview]
+          )
+
+          movin_start_recording_btn.click(
+            fn=start_movin_recording,
+            inputs=[movin_osc_port, movin_human_height, movin_preview_port, movin_live_output_name, movin_live_duration],
+            outputs=[movin_live_status, movin_live_preview]
+          )
+
+          movin_stop_recording_btn.click(
+            fn=stop_movin_capture,
+            outputs=[movin_live_status, movin_live_preview]
+          )
+
+          movin_live_log_refresh_btn.click(
+            fn=get_movin_capture_output,
+            outputs=movin_live_log
+          )
+
+        # Sub-tab: MOVIN 3D Import
+        with gr.Tab("🎯 MOVIN 3D Import"):
+          gr.Markdown("### Import MOVIN 3D Retargeted Motion")
+          gr.Markdown("*Convert MOVIN PKL files (from Motion-Player-ROS) to mjlab training format*")
+
+          with gr.Row():
+            with gr.Column(scale=1):
+              gr.Markdown("#### Select MOVIN PKL File")
+
+              movin_refresh_btn = gr.Button("🔄 Refresh File List", size="sm")
+
+              movin_pkl_dropdown = gr.Dropdown(
+                choices=list_movin_pkl_files(),
+                label="Available PKL Files",
+                info="MOVIN retargeted motion files",
+                allow_custom_value=True
+              )
+
+              movin_file_info = gr.Markdown(
+                value="Select a PKL file to view its information."
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Motion Preview")
+
+              movin_import_preview_port = gr.Number(
+                label="Preview Port",
+                value=8083,
+                precision=0,
+                minimum=1024,
+                maximum=65535,
+                info="HTTP port for PKL preview",
+                visible=True
+              )
+
+              with gr.Row():
+                movin_preview_pkl_btn = gr.Button("👁️ Preview PKL", variant="secondary")
+                movin_stop_preview_btn = gr.Button("⏹️ Stop Preview", variant="stop")
+
+              movin_import_preview_status = gr.Markdown(
+                value="Select a PKL file and click Preview to visualize."
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Conversion Settings")
+
+              movin_output_name = gr.Textbox(
+                label="Output Name",
+                value="movin_motion",
+                placeholder="e.g., dance, walk, gesture",
+                info="Name for the converted CSV file"
+              )
+
+              convert_movin_btn = gr.Button("🔄 Convert to CSV", variant="primary", size="lg")
+
+              movin_status = gr.Markdown(
+                value="""**MOVIN 3D Workflow:**
+
+1. **Capture** motion with MOVIN TRACIN (LiDAR)
+2. **Retarget** to Unitree G1 via Motion-Player-ROS
+3. **Import** the PKL file here
+4. **Convert** to mjlab CSV format
+5. **Process** in Motion Processing tab
+6. **Train** your motion tracking policy!
+
+PKL files are searched in:
+- `~/ros2_ws/install/motion_player/share/motion_player/data/`
+- `~/Motion-Player-ROS/data/`
+- `app/datasets/movin/`
+"""
+              )
+
+            with gr.Column(scale=2):
+              gr.Markdown("#### Motion Preview")
+
+              movin_import_preview = gr.HTML(
+                value=get_movin_preview_placeholder()
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Conversion Log")
+
+              movin_log = gr.Textbox(
+                label="Conversion Output",
+                lines=10,
+                interactive=False,
+                show_copy_button=True
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Converted CSV Files")
+
+              movin_csv_refresh_btn = gr.Button("🔄 Refresh CSV List", size="sm")
+
+              movin_csv_dropdown = gr.Dropdown(
+                choices=list_movin_csv_files(),
+                label="Available CSV Files (Ready for Processing)",
+                info="These can be used in Motion Processing tab"
+              )
+
+          gr.Markdown("""
+          ---
+          ### About MOVIN 3D
+
+          **MOVIN 3D** is a markerless motion capture system using LiDAR technology:
+          - **No markers or suits** required
+          - **Real-time** 3D skeletal tracking
+          - **Automatic retargeting** to Unitree G1 (29 DOF)
+          - **High accuracy** pose estimation
+
+          **Data Format:**
+          - Input: PKL file with `root_pos`, `root_rot`, `dof_pos` arrays
+          - Output: CSV with 36 columns (3 pos + 4 quat + 29 joints)
+
+          **Integration with Motion-Player-ROS:**
+          - Live streaming via OSC/UDP
+          - BVH skeleton visualization
+          - Pre-recorded motion playback
+          """)
+
+          # MOVIN Event handlers
+          movin_refresh_btn.click(
+            fn=list_movin_pkl_files,
+            outputs=movin_pkl_dropdown
+          )
+
+          movin_pkl_dropdown.change(
+            fn=get_movin_pkl_info,
+            inputs=movin_pkl_dropdown,
+            outputs=movin_file_info
+          )
+
+          convert_movin_btn.click(
+            fn=convert_movin_pkl_to_csv,
+            inputs=[movin_pkl_dropdown, movin_output_name],
+            outputs=[movin_status, movin_log]
+          )
+
+          movin_csv_refresh_btn.click(
+            fn=list_movin_csv_files,
+            outputs=movin_csv_dropdown
+          )
+
+          movin_preview_pkl_btn.click(
+            fn=preview_movin_pkl_file,
+            inputs=[movin_pkl_dropdown, movin_import_preview_port],
+            outputs=[movin_import_preview_status, movin_import_preview]
+          )
+
+          movin_stop_preview_btn.click(
+            fn=stop_movin_capture,
+            outputs=[movin_import_preview_status, movin_import_preview]
+          )
+
+        # Sub-tab: ZED 2i Live Capture (NEW)
+        with gr.Tab("📷 ZED 2i Live Capture"):
+          gr.Markdown("### Real-time ZED Body Tracking with 3D Preview")
+          gr.Markdown("*Live skeleton + robot visualization with Viser*")
+
+          with gr.Row():
+            with gr.Column(scale=1):
+              gr.Markdown("#### Camera Settings")
+
+              zed_live_resolution = gr.Dropdown(
+                label="Resolution",
+                choices=["HD720", "HD1080", "HD2K"],
+                value="HD720",
+                info="Camera resolution"
+              )
+
+              zed_live_fps = gr.Dropdown(
+                label="FPS",
+                choices=[15, 30, 60],
+                value=30,
+                info="Camera framerate"
+              )
+
+              zed_live_tracking = gr.Dropdown(
+                label="Tracking Model",
+                choices=["HUMAN_BODY_FAST", "HUMAN_BODY_MEDIUM", "HUMAN_BODY_ACCURATE"],
+                value="HUMAN_BODY_ACCURATE",
+                info="Accuracy vs speed tradeoff"
+              )
+
+              zed_live_preview_port = gr.Number(
+                label="Preview Port",
+                value=8084,
+                precision=0,
+                minimum=1024,
+                maximum=65535,
+                info="HTTP port for Viser 3D preview"
+              )
+
+              zed_live_status = gr.Markdown(
+                value="**Status:** Not started"
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Preview Controls")
+
+              with gr.Row():
+                zed_start_preview_btn = gr.Button("👁️ Start Preview", variant="secondary", size="lg")
+                zed_stop_preview_btn = gr.Button("⏹️ Stop", variant="stop")
+
+              gr.Markdown("---")
+              gr.Markdown("#### Recording Controls")
+
+              zed_live_output_name = gr.Textbox(
+                label="Output Name",
+                value="zed_capture",
+                placeholder="e.g., dance, walk, jump",
+                info="Name for the recorded PKL file"
+              )
+
+              zed_live_duration = gr.Number(
+                label="Duration (seconds)",
+                value=0,
+                minimum=0,
+                maximum=600,
+                precision=0,
+                info="0 = record until stopped"
+              )
+
+              with gr.Row():
+                zed_start_recording_btn = gr.Button("🔴 Start Recording", variant="primary", size="lg")
+                zed_stop_recording_btn = gr.Button("⏹️ Stop Recording", variant="stop")
+
+            with gr.Column(scale=2):
+              gr.Markdown("#### Live 3D Preview")
+              gr.Markdown("*Shows human skeleton (green) and retargeted robot (blue)*")
+
+              zed_live_preview = gr.HTML(
+                value=get_zed_preview_placeholder()
+              )
+
+              gr.Markdown("---")
+              gr.Markdown("#### Capture Log")
+
+              zed_live_log = gr.Textbox(
+                label="Capture Output",
+                lines=8,
+                interactive=False,
+                show_copy_button=True
+              )
+
+              zed_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
+
+          gr.Markdown("""
+          ---
+          ### ZED Live Capture Features
+
+          **Real-time Visualization:**
+          - 🟢 **Green skeleton**: Your tracked body (34 keypoints)
+          - 🔵 **Blue robot**: Retargeted G1 motion (29 DOF)
+          - Live FPS and body detection status
+
+          **Output Format (PKL):**
+          - Compatible with MOVIN workflow
+          - Includes raw skeleton data
+          - Ready for training pipeline
+
+          **Tips:**
+          - Stand 2-3 meters from camera
+          - Keep full body visible
+          - Good lighting improves tracking
+          - Use ACCURATE model for best quality
+          """)
+
+          # ZED Live Event handlers
+          zed_start_preview_btn.click(
+            fn=start_zed_live_preview,
+            inputs=[zed_live_resolution, zed_live_fps, zed_live_tracking, zed_live_preview_port],
+            outputs=[zed_live_status, zed_live_preview]
+          )
+
+          zed_stop_preview_btn.click(
+            fn=stop_zed_live_capture,
+            outputs=[zed_live_status, zed_live_preview]
+          )
+
+          zed_start_recording_btn.click(
+            fn=start_zed_live_recording,
+            inputs=[zed_live_resolution, zed_live_fps, zed_live_tracking, zed_live_preview_port, zed_live_output_name, zed_live_duration],
+            outputs=[zed_live_status, zed_live_preview]
+          )
+
+          zed_stop_recording_btn.click(
+            fn=stop_zed_live_capture,
+            outputs=[zed_live_status, zed_live_preview]
+          )
+
+          zed_live_log_refresh_btn.click(
+            fn=get_zed_live_output,
+            outputs=zed_live_log
+          )
+
+        # Sub-tab: ZED Batch Capture (Original)
+        with gr.Tab("📷 ZED Batch Capture"):
+          gr.Markdown("### Batch Capture with ZED 2i Camera")
+          gr.Markdown("*Fixed duration capture without live preview*")
+
+          with gr.Row():
+            with gr.Column(scale=1):
+              gr.Markdown("#### Camera Settings")
+
+              capture_output_name = gr.Textbox(
+                label="Output Name",
+                value="my_motion",
+                placeholder="e.g., dance_move, kick, jump",
+                info="Name for the captured motion"
+              )
+
+              capture_duration = gr.Number(
+                label="Duration (seconds)",
+                value=10,
+                minimum=1,
+                maximum=300,
+                info="How long to record (can stop early)"
+              )
+
+              capture_fps = gr.Dropdown(
+                label="FPS",
+                choices=[15, 30, 60],
+                value=30,
+                info="Camera framerate (higher = smoother)"
+              )
+
+              capture_resolution = gr.Dropdown(
+                label="Resolution",
+                choices=["HD720", "HD1080", "HD2K"],
+                value="HD720",
+                info="Camera resolution (higher = slower)"
+              )
+
+              gr.Markdown("---")
+
+              with gr.Row():
+                start_capture_btn = gr.Button("🎥 Start Capture", variant="primary", size="lg")
+                stop_capture_btn = gr.Button("⏹️ Stop", variant="stop")
+
+              capture_status = gr.Textbox(
+                label="Status",
+                lines=12,
+                interactive=False,
+                value="""📹 ZED 2i Batch Capture
+
+Requirements:
+• ZED 2i camera connected via USB 3.0
+• ZED SDK 5.0+ installed
+• Good lighting conditions
+• 2-3 meters from camera
+
+Instructions:
+1. Configure settings on the left
+2. Click "Start Capture"
+3. Stand in front of camera
+4. Perform your motion
+5. Wait for completion or stop early
+
+Output will be saved to app/datasets/processed/ in NPZ format.
+"""
+              )
+
+            with gr.Column(scale=2):
+              gr.Markdown("#### Capture Log")
+
+              capture_log = gr.Textbox(
+                label="Capture Output",
+                lines=25,
+                interactive=False,
+                show_copy_button=True
+              )
+
+              capture_refresh_btn = gr.Button("🔄 Refresh Log")
+
+          gr.Markdown("""
+          ---
+          ### About Batch Capture
+
+          This mode captures a fixed-duration recording without real-time preview.
+          For live preview with skeleton visualization, use the **ZED 2i Live Capture** tab.
+
+          **Output Format:** NPZ (legacy format)
+          - Compatible with existing training pipeline
+          - Saved to `app/datasets/processed/`
+          """)
+
+          # ZED Batch Event handlers
+          start_capture_btn.click(
+            fn=start_zed_capture,
+            inputs=[capture_output_name, capture_duration, capture_fps, capture_resolution],
+            outputs=capture_status
+          )
+
+          stop_capture_btn.click(
+            fn=stop_zed_capture,
+            outputs=capture_status
+          )
+
+      capture_refresh_btn.click(
+        fn=get_zed_capture_output,
+        outputs=capture_log
+      )
+
+    # Tab 3: Motion Processing
     with gr.Tab("✂️ Motion Processing"):
       gr.Markdown("### Visualize & Crop Motion Data")
       gr.Markdown("*Load motion CSV → Visualize with 3D preview → Crop & save segments*")
@@ -4693,125 +5864,6 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
       
       stop_motion_train_btn.click(fn=stop_training, outputs=motion_training_output)
       copy_motion_training_log_btn.click(fn=lambda x: x, inputs=motion_training_output, outputs=gr.Textbox(visible=False))
-
-    # Tab 4: Motion Processing & Cropping
-    # Tab 5: ZED Motion Capture
-    with gr.Tab("📹 Motion Capture"):
-      gr.Markdown("### Capture Motion with ZED 2i Camera")
-      gr.Markdown("*Real-time 3D body tracking → Robot joint angles*")
-
-      with gr.Row():
-        with gr.Column(scale=1):
-          gr.Markdown("#### Camera Settings")
-
-          capture_output_name = gr.Textbox(
-            label="Output Name",
-            value="my_motion",
-            placeholder="e.g., dance_move, kick, jump",
-            info="Name for the captured motion"
-          )
-
-          capture_duration = gr.Number(
-            label="Duration (seconds)",
-            value=10,
-            minimum=1,
-            maximum=300,
-            info="How long to record (can stop early)"
-          )
-
-          capture_fps = gr.Dropdown(
-            label="FPS",
-            choices=[15, 30, 60],
-            value=30,
-            info="Camera framerate (higher = smoother)"
-          )
-
-          capture_resolution = gr.Dropdown(
-            label="Resolution",
-            choices=["HD720", "HD1080", "HD2K"],
-            value="HD720",
-            info="Camera resolution (higher = slower)"
-          )
-
-          gr.Markdown("---")
-
-          with gr.Row():
-            start_capture_btn = gr.Button("🎥 Start Capture", variant="primary", size="lg")
-            stop_capture_btn = gr.Button("⏹️ Stop", variant="stop")
-
-          capture_status = gr.Textbox(
-            label="Status",
-            lines=12,
-            interactive=False,
-            value="""📹 ZED 2i Motion Capture
-
-Requirements:
-• ZED 2i camera connected via USB 3.0
-• ZED SDK 5.0+ installed
-• Good lighting conditions
-• 2-3 meters from camera
-
-Instructions:
-1. Configure settings on the left
-2. Click "Start Capture"
-3. Stand in front of camera
-4. Perform your motion
-5. Wait for completion or stop early
-
-Output will be saved to app/datasets/processed/ in NPZ format ready for training.
-"""
-          )
-
-        with gr.Column(scale=2):
-          gr.Markdown("#### Live Capture Log")
-
-          capture_log = gr.Textbox(
-            label="Capture Output",
-            lines=25,
-            interactive=False,
-            show_copy_button=True
-          )
-
-          capture_refresh_btn = gr.Button("🔄 Refresh Log")
-
-      gr.Markdown("""
-      ---
-      ### What This Does
-
-      The ZED 2i camera uses AI-powered 3D body tracking to:
-      1. **Detect** your full body skeleton (34 keypoints)
-      2. **Track** 3D positions and orientations of all joints
-      3. **Retarget** human motion to robot joint angles (29 DOF for G1)
-      4. **Export** in NPZ format compatible with motion imitation training
-
-      **After Capture:**
-      - Go to "Motion Imitation" tab → "Step 2: Train"
-      - Select your captured motion from the dropdown
-      - Train the robot to imitate your performance!
-
-      **Tips:**
-      - Wear contrasting clothing for better tracking
-      - Keep full body visible in frame
-      - Avoid fast movements for better accuracy
-      - Start with short (5-10s) captures for testing
-      """)
-
-      # Event handlers
-      start_capture_btn.click(
-        fn=start_zed_capture,
-        inputs=[capture_output_name, capture_duration, capture_fps, capture_resolution],
-        outputs=capture_status
-      )
-
-      stop_capture_btn.click(
-        fn=stop_zed_capture,
-        outputs=capture_status
-      )
-
-      capture_refresh_btn.click(
-        fn=get_zed_capture_output,
-        outputs=capture_log
-      )
 
     # Tab 5: Visualization & Testing
     with gr.Tab("🎮 Test & Visualize"):
