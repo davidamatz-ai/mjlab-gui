@@ -4096,7 +4096,7 @@ def get_tensorboard_status():
   return iframe_default, "Click 'Restart Server' to start", gr.Timer(active=False)
 
 # Build the GUI with world-class UX
-with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
+with gr.Blocks(title="Motion Training Studio") as app:
   # Header with logo
   with gr.Row():
     with gr.Column(scale=1):
@@ -4555,7 +4555,6 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
                 label="Capture Output",
                 lines=10,
                 interactive=False,
-                show_copy_button=True
               )
 
               movin_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
@@ -4691,7 +4690,6 @@ PKL files are searched in:
                 label="Conversion Output",
                 lines=10,
                 interactive=False,
-                show_copy_button=True
               )
 
               gr.Markdown("---")
@@ -4847,7 +4845,6 @@ PKL files are searched in:
                 label="Capture Output",
                 lines=8,
                 interactive=False,
-                show_copy_button=True
               )
 
               zed_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
@@ -4975,7 +4972,6 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Capture Output",
                 lines=25,
                 interactive=False,
-                show_copy_button=True
               )
 
               capture_refresh_btn = gr.Button("🔄 Refresh Log")
@@ -6072,7 +6068,6 @@ Output will be saved to app/datasets/processed/ in NPZ format.
             label="System Messages",
             lines=8,
             max_lines=15,
-            show_copy_button=True,
             interactive=False
           )
 
@@ -6461,7 +6456,6 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Status",
                 value="🔌 Configure network and test connection",
                 lines=6,
-                show_copy_button=True,
                 interactive=False
               )
 
@@ -6469,7 +6463,6 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Deployment Log",
                 lines=28,
                 max_lines=35,
-                show_copy_button=True,
                 interactive=False
               )
 
@@ -6671,7 +6664,6 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Deployment Log",
                 lines=35,
                 max_lines=40,
-                show_copy_button=True,
                 interactive=False
               )
 
@@ -7377,6 +7369,7 @@ if __name__ == "__main__":
   print("\n" + "=" * 80 + "\n")
   
   app.launch(
+    theme=gr.themes.Soft(),
     server_name="0.0.0.0",
     server_port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
     share=False,
