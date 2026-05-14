@@ -69,11 +69,14 @@ class feet_air_time:
     self.command_scale_width = cfg.params.get("command_scale_width", 0.2)
 
     asset: Entity = env.scene[self.asset_name]
-    for sensor_name in self.sensor_names:
-      if sensor_name not in asset.sensor_names:
-        raise ValueError(
-          f"Sensor '{sensor_name}' not found in asset '{self.asset_name}'"
-        )
+    available_sensors = [s for s in self.sensor_names if s in asset.sensor_names]
+    if len(available_sensors) < len(self.sensor_names):
+      print(
+        f"Warning: Only {len(available_sensors)}/{len(self.sensor_names)} sensors "
+        f"found for feet_air_time in asset '{self.asset_name}'"
+      )
+    self.sensor_names = available_sensors
+    self.num_feet = len(self.sensor_names)
 
     self.current_air_time = torch.zeros(env.num_envs, self.num_feet, device=env.device)
     self.current_contact_time = torch.zeros(
