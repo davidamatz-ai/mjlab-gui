@@ -626,7 +626,10 @@ class Entity:
     sensor_adr = {}
     for sensor in self.spec.sensors:
       sensor_name = sensor.name
-      sns = model.sensor(sensor_name)
+      try:
+        sns = model.sensor(sensor_name)
+      except KeyError:
+        continue
       dim = sns.dim[0]
       start_adr = sns.adr[0]
       sensor_adr[sensor_name.split("/")[-1]] = torch.arange(
