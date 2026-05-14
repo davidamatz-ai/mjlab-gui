@@ -7137,6 +7137,44 @@ Output will be saved to app/datasets/processed/ in NPZ format.
           gpu_status.value = check_gpu_status()
       
       gr.Markdown("---")
+      with gr.Row():
+        with gr.Column(scale=1):
+          gr.Markdown("#### Weights & Biases (WandB)")
+          gr.Markdown("Configure your WandB account for cloud logging and artifact tracking.")
+
+          wandb_api_key = gr.Textbox(
+            label="WandB API Key",
+            placeholder="Enter your API key from wandb.ai/authorize",
+            type="password",
+            info="API key for cloud logging"
+          )
+
+          def login_wandb(key):
+            if not key:
+              return "⚠️ Please enter an API key"
+            try:
+              import wandb
+              wandb.login(key=key)
+              return "✅ Successfully logged in to WandB!"
+            except Exception as e:
+              return f"❌ Login failed: {str(e)}"
+
+          wandb_login_btn = gr.Button("🔐 Login to WandB", variant="secondary")
+          wandb_status = gr.Markdown("Status: Not logged in")
+
+          wandb_login_btn.click(fn=login_wandb, inputs=wandb_api_key, outputs=wandb_status)
+
+        with gr.Column(scale=1):
+          gr.Markdown("#### WandB Bypass Note")
+          gr.Markdown("""
+          The GUI automatically bypasses WandB for local motion processing and training.
+
+          - **NPZ Creation**: Works entirely locally.
+          - **Training**: Uses local NPZ files from `app/datasets/processed/`.
+          - **Cloud Logging**: If you want to use WandB's cloud features, enter your API key above.
+          """)
+
+      gr.Markdown("---")
       gr.Markdown("### 📂 Quick Access")
       
       with gr.Row():
