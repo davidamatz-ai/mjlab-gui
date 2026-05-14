@@ -626,12 +626,17 @@ class Entity:
     sensor_adr = {}
     for sensor in self.spec.sensors:
       sensor_name = sensor.name
-      sns = model.sensor(sensor_name)
-      dim = sns.dim[0]
-      start_adr = sns.adr[0]
-      sensor_adr[sensor_name.split("/")[-1]] = torch.arange(
-        start_adr, start_adr + dim, dtype=torch.int, device=device
-      )
+      try:
+        sns = model.sensor(sensor_name)
+        dim = sns.dim[0]
+        start_adr = sns.adr[0]
+        sensor_adr[sensor_name.split("/")[-1]] = torch.arange(
+          start_adr, start_adr + dim, dtype=torch.int, device=device
+        )
+      except KeyError:
+        # Some sensors might be excluded from the compiled model (e.g. if they
+        # reference bodies that were removed).
+        continue
 
     return EntityIndexing(
       bodies=bodies,
