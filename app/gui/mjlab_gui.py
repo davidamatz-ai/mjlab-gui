@@ -1084,8 +1084,7 @@ def visualize_motion_with_viser(robot_type, motion_display_name, custom_csv, fra
       height=20.0,
       infinite_grid=True,
       fade_distance=10.0,
-      shadow_opacity=0.2,
-    )
+      shadow_opacity=0.2)
 
     # Create visual handles for each geom (not grouped by body for simplicity)
     geom_handles = {}
@@ -1133,8 +1132,7 @@ def visualize_motion_with_viser(robot_type, motion_display_name, custom_csv, fra
           f"/robot/{geom_name}",
           mesh,
           cast_shadow=True,
-          receive_shadow=0.2,
-        )
+          receive_shadow=0.2)
         geom_handles[geom_id] = handle
 
     # Function to update visualization for a specific frame
@@ -3786,9 +3784,7 @@ class g1_gui_deploy(RlMultiPolicyPipelineCfg):
         unitree=UnitreeEnvCfg.UnitreeCfg(
             net_if="{network_interface}",
             robot="g1",
-            msg_type="hg",
-        ),
-    )
+            msg_type="hg"))
 
     # Controllers: Physical remote + GUI virtual controller
     ctrl: list[UnitreeCtrlCfg | VirtualCtrlCfg] = [
@@ -3810,8 +3806,7 @@ class g1_gui_deploy(RlMultiPolicyPipelineCfg):
             policy_path="{str(onnx_file)}",
             without_state_estimator=True,
             use_modelmeta_config=True,
-            use_motion_from_model=True,
-        ),
+            use_motion_from_model=True),
     ]
 """
 
@@ -4096,7 +4091,7 @@ def get_tensorboard_status():
   return iframe_default, "Click 'Restart Server' to start", gr.Timer(active=False)
 
 # Build the GUI with world-class UX
-with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
+with gr.Blocks(title="Motion Training Studio") as app:
   # Header with logo
   with gr.Row():
     with gr.Column(scale=1):
@@ -4554,9 +4549,7 @@ with gr.Blocks(title="Motion Training Studio", theme=gr.themes.Soft()) as app:
               movin_live_log = gr.Textbox(
                 label="Capture Output",
                 lines=10,
-                interactive=False,
-                show_copy_button=True
-              )
+                interactive=False)
 
               movin_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
 
@@ -4690,9 +4683,7 @@ PKL files are searched in:
               movin_log = gr.Textbox(
                 label="Conversion Output",
                 lines=10,
-                interactive=False,
-                show_copy_button=True
-              )
+                interactive=False)
 
               gr.Markdown("---")
               gr.Markdown("#### Converted CSV Files")
@@ -4846,9 +4837,7 @@ PKL files are searched in:
               zed_live_log = gr.Textbox(
                 label="Capture Output",
                 lines=8,
-                interactive=False,
-                show_copy_button=True
-              )
+                interactive=False)
 
               zed_live_log_refresh_btn = gr.Button("🔄 Refresh Log", size="sm")
 
@@ -4974,9 +4963,7 @@ Output will be saved to app/datasets/processed/ in NPZ format.
               capture_log = gr.Textbox(
                 label="Capture Output",
                 lines=25,
-                interactive=False,
-                show_copy_button=True
-              )
+                interactive=False)
 
               capture_refresh_btn = gr.Button("🔄 Refresh Log")
 
@@ -6072,7 +6059,7 @@ Output will be saved to app/datasets/processed/ in NPZ format.
             label="System Messages",
             lines=8,
             max_lines=15,
-            show_copy_button=True,
+
             interactive=False
           )
 
@@ -6461,7 +6448,7 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Status",
                 value="🔌 Configure network and test connection",
                 lines=6,
-                show_copy_button=True,
+
                 interactive=False
               )
 
@@ -6469,7 +6456,7 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Deployment Log",
                 lines=28,
                 max_lines=35,
-                show_copy_button=True,
+
                 interactive=False
               )
 
@@ -6671,7 +6658,7 @@ Output will be saved to app/datasets/processed/ in NPZ format.
                 label="Deployment Log",
                 lines=35,
                 max_lines=40,
-                show_copy_button=True,
+
                 interactive=False
               )
 
@@ -7419,5 +7406,6 @@ if __name__ == "__main__":
     server_port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
     share=False,
     show_error=True,
+    theme=gr.themes.Soft(),
     inbrowser=False  # Don't auto-open browser to prevent repeated launches
   )
