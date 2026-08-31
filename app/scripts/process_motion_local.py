@@ -112,6 +112,8 @@ def process_motion_with_video(
                 return self
             def link_artifact(self, *args, **kwargs):
                 pass
+            def finish(self):
+                pass
         return FakeRun()
     
     wandb.init = fake_init

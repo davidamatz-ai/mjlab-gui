@@ -230,7 +230,57 @@ class Simulation:
     if self._renderer is None:
       raise ValueError("Renderer not initialized. Call 'initialize_renderer()' first.")
 
-    mjwarp.get_data_into(self._mj_data, self._mj_model, self._wp_data)
+    # Workaround for broadcasting error in mjwarp.get_data_into when ntendon=0.
+    # TODO(team): Remove this once fixed in mujoco_warp.
+    if self._mj_model.ntendon > 0:
+      mjwarp.get_data_into(self._mj_data, self._mj_model, self._wp_data)
+    else:
+      # Manually copy fields except for tendon-related ones that cause crashes.
+      d = self._wp_data
+      result = self._mj_data
+
+      result.solver_niter[0] = d.solver_niter.numpy()[0]
+      ncon = d.ncon.numpy()[0]
+      nefc = d.nefc.numpy()[0]
+      if ncon != result.ncon or nefc != result.nefc:
+        mujoco._functions._realloc_con_efc(result, ncon=ncon, nefc=nefc)
+
+      result.time = d.time.numpy()[0]
+      result.qpos[:] = d.qpos.numpy()[0]
+      result.qvel[:] = d.qvel.numpy()[0]
+      result.act[:] = d.act.numpy()[0]
+      result.mocap_pos[:] = d.mocap_pos.numpy()[0]
+      result.mocap_quat[:] = d.mocap_quat.numpy()[0]
+      result.xpos[:] = d.xpos.numpy()[0]
+      result.xquat[:] = d.xquat.numpy()[0]
+      result.xmat[:] = d.xmat.numpy().reshape((-1, 9))
+      result.xipos[:] = d.xipos.numpy()[0]
+      result.ximat[:] = d.ximat.numpy().reshape((-1, 9))
+      result.subtree_com[:] = d.subtree_com.numpy()[0]
+      result.geom_xpos[:] = d.geom_xpos.numpy()[0]
+      result.geom_xmat[:] = d.geom_xmat.numpy().reshape((-1, 9))
+      result.site_xpos[:] = d.site_xpos.numpy()[0]
+      result.site_xmat[:] = d.site_xmat.numpy().reshape((-1, 9))
+      result.cam_xpos[:] = d.cam_xpos.numpy()[0]
+      result.cam_xmat[:] = d.cam_xmat.numpy().reshape((-1, 9))
+      result.light_xpos[:] = d.light_xpos.numpy()[0]
+      result.light_xdir[:] = d.light_xdir.numpy()[0]
+
+      if ncon > 0:
+        result.contact.dist[:] = d.contact.dist.numpy()[:ncon]
+        result.contact.pos[:] = d.contact.pos.numpy()[:ncon]
+        result.contact.frame[:] = d.contact.frame.numpy()[:ncon].reshape((-1, 9))
+        result.contact.includemargin[:] = d.contact.includemargin.numpy()[:ncon]
+        result.contact.friction[:] = d.contact.friction.numpy()[:ncon]
+        result.contact.solref[:] = d.contact.solref.numpy()[:ncon]
+        result.contact.solreffriction[:] = d.contact.solreffriction.numpy()[:ncon]
+        result.contact.solimp[:] = d.contact.solimp.numpy()[:ncon]
+        result.contact.dim[:] = d.contact.dim.numpy()[:ncon]
+        result.contact.efc_address[:] = d.contact.efc_address.numpy()[:ncon, 0]
+
+      # Sensors
+      result.sensordata[:] = d.sensordata.numpy()[0]
+
     mujoco.mj_forward(self._mj_model, self._mj_data)
     self._renderer.update_scene(data=self._mj_data, camera=self.cfg.render.camera)
 

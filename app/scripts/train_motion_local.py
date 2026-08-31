@@ -128,23 +128,20 @@ def train_with_local_motion(
     # Patch wandb BEFORE importing train script
     import wandb
     
-    original_artifact = wandb.Api.artifact
-    
-    def fake_artifact(self, name):
-        """Return a fake artifact that points to our local NPZ file."""
-        print(f"[LOCAL TRAINING] Intercepting WandB artifact request: {name}")
-        print(f"[LOCAL TRAINING] Using local motion file: {motion_file}")
-        
-        class FakeArtifact:
-            def download(self):
-                # Return parent directory of our NPZ file
-                # train.py expects to find "motion.npz" in the returned directory
-                return str(Path(motion_file).parent)
-        
-        return FakeArtifact()
-    
-    # Apply the patch
-    wandb.Api.artifact = fake_artifact
+    class FakeArtifact:
+        def download(self):
+            # Return parent directory of our NPZ file
+            # train.py expects to find "motion.npz" in the returned directory
+            return str(Path(motion_file).parent)
+
+    class FakeApi:
+        def artifact(self, name):
+            print(f"[LOCAL TRAINING] Intercepting WandB artifact request: {name}")
+            print(f"[LOCAL TRAINING] Using local motion file: {motion_file}")
+            return FakeArtifact()
+
+    original_api = wandb.Api
+    wandb.Api = FakeApi
     
     try:
         # Now import and run the train script directly
@@ -193,7 +190,7 @@ def train_with_local_motion(
         
     finally:
         # Restore original wandb
-        wandb.Api.artifact = original_artifact
+        wandb.Api = original_api
 
 
 if __name__ == "__main__":
